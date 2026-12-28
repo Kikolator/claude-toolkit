@@ -52,7 +52,14 @@ Choose the PR structure:
 - **One PR:** up to three milestones that make sense to review together.
 - **Parent and children:** more than three, or work that spans web, mobile and database. The parent PR goes from `project/<issue>-<slug>` to the development branch. Each milestone is a child PR into the project branch. If the work touches migrations, auth or payments and their tests can only run in CI, use one PR, because CI usually doesn't run on child PRs.
 
-**Migrations: one issue at a time per staging database.** Worktrees separate files, not the database. If a milestone needs a migration, first look for another one that isn't merged yet: in the open PRs (`gh pr list --json number,title,files --limit 100`) and in the other worktrees (`git worktree list`, then `git log --name-only origin/<development branch>..<branch>` for each). If there is one, plan this issue but don't push a migration to staging until that one has merged. Say in step 3 what it waits for.
+**Migrations: one issue at a time per staging database.** Worktrees separate files, not the database. If a milestone needs a migration, look for one that isn't merged yet, in the worktrees and in the open PRs:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" unmerged <migrations folder>
+gh pr list --limit 100 --json number,title,files --jq '.[] | select(any(.files[]; .path | startswith("<migrations folder>"))) | "#\(.number) \(.title)"'
+```
+
+If another issue has one, plan yours, but push no migration to staging until that one has merged. Say in step 3 what it waits for. Run both checks again right before every migration you push, because another session may have started since. If the push reports migrations you don't have, stop: that is a `NEEDS YOU:`.
 
 ## 3. Confirm once
 
@@ -80,7 +87,7 @@ Always work in a worktree of your own, never in the main folder: another session
 "${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" start <branch>
 ```
 
-It starts from the latest development branch, copies the `.env` files and installed dependencies, and prints the folder last. A second run finds the same worktree again. Move the session into it with `EnterWorktree` and that `path`: the test hook checks the folder the session is in, not one you only `cd` to. In other tools, start the session in that folder. Dev servers aren't separated either, so give yours a free port.
+It starts from the latest development branch, copies the `.env` files and project links, installs the dependencies, and prints the folder last. A second run finds the same worktree again and pulls what was pushed since. Move the session into it with `EnterWorktree` and that `path`: the test hook checks the folder the session is in, not one you only `cd` to. In other tools, start the session in that folder. Dev servers aren't separated either, so give yours a free port.
 
 For a parent PR, push the project branch and open the parent as a draft once it has its first child merged. If CI doesn't run on drafts, mark the PR into the development branch ready right away.
 
@@ -88,7 +95,7 @@ For each milestone in order, follow the `milestone` skill in unattended mode. Th
 
 **One PR:** the milestones are commits on the same branch. After the first, push and open a draft PR. Always name the branch in a push (`git push -u origin <branch>`), because the merge guard refuses one it can't place.
 
-**Parent and children:** one child branch per milestone, started from the updated project branch after the previous child has merged. Squash merge each child into the project branch when its checks are green. Never rebase a pushed branch.
+**Parent and children:** one child branch per milestone, each in its own worktree, started from the updated project branch after the previous child has merged: `worktree.sh start <child branch> project/<issue>-<slug>`. Push the project branch first. Squash merge each child into the project branch when its checks are green. Never rebase a pushed branch.
 
 A child PR that touches migrations, auth or payments gets its own review (step 5) before it merges.
 
@@ -158,13 +165,15 @@ Check that the development branch does **not** deploy to or migrate a production
 
 The merge guard refuses when a check is red, still running or missing, or when the review isn't recorded. Fix the cause. Never look for another way to merge.
 
-Afterwards confirm that the issue closed (close it with a comment if the development branch isn't the default branch), and the staging deploy succeeded. Then clean up: leave the worktree (`ExitWorktree` with `keep`), run this for each branch you made, and delete its remote branch if GitHub didn't.
+Afterwards confirm that the issue closed (close it with a comment if the development branch isn't the default branch), and the staging deploy succeeded. Then clean up: stop your dev server, leave the worktree (`ExitWorktree` with `keep`), run this for each branch you made, and delete its remote branch if GitHub didn't.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" finish <branch>
 ```
 
 It refuses when the work isn't merged or saved. Then find out why, and never force it.
+
+You are now back in the main folder, which may hold someone else's unfinished work. If the test hook reports red there, don't fix it: end with `NEEDS YOU:` and say that it isn't from this issue.
 
 ## 8. Report
 

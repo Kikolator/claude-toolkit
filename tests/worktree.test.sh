@@ -7,12 +7,13 @@ R="$TMP/repo"; W="$R/.claude/worktrees"
 git init -q --bare -b main "$TMP/origin.git"
 git clone -q "$TMP/origin.git" "$R" 2>/dev/null
 cd "$R" || exit 1
-printf '.env*\nnode_modules\n' >.gitignore; echo '{}' >package-lock.json
+printf '.env*\nnode_modules\n.temp\nWRAP_UP.md\nstuck\n' >.gitignore; echo '{}' >package-lock.json; mkdir supabase; touch supabase/config
 mkdir -p apps/web && echo x >apps/web/page
 git add -A && git commit -qm one && git branch -M main && git push -q origin main
 git switch -qc dev && echo dev >only-dev && git add -A && git commit -qm two && git push -q origin dev
 git switch -q main
-echo secret >apps/web/.env.local; mkdir -p node_modules/pkg apps/web/node_modules/dep apps/old/node_modules
+echo secret >apps/web/.env.local; mkdir -p supabase/.temp; echo ref >supabase/.temp/project-ref; printf private >.git/info/exclude; touch private
+ mkdir -p node_modules/pkg apps/web/node_modules/dep apps/old/node_modules
 echo m >node_modules/pkg/i; echo d >apps/web/node_modules/dep/i
 run() { "$WT" "$@" >"$TMP/out" 2>&1 && echo ok || echo refused; }
 
@@ -33,10 +34,32 @@ check "from inside a worktree"     "ok $W/fix-13" "$(cd "$P" && run start fix/13
 check "chosen base"                "ok no" "$(run start fix/14 main) $([ -e "$W/fix-14/only-dev" ] && echo yes || echo no)"
 check "shared branch"              refused "$(run start dev)"
 check "no branch name"             refused "$(run start)"
-echo '{"new":1}' >"$TMP/lock"; git switch -q dev 2>/dev/null; git -C "$P" switch -q -c lock --no-track origin/dev
-cp "$TMP/lock" "$P/package-lock.json"; git -C "$P" commit -qam lock; git -C "$P" push -q origin lock:dev; git -C "$P" switch -q fix/12-dates
-check "other lockfile, no copy"    "ok no" "$(run start fix/15) $([ -e "$W/fix-15/node_modules" ] && echo yes || echo no)"
-check "and says to install"        yes "$(grep -q 'npm install' "$TMP/out" && echo yes || echo no)"
+check "install ran"                done "$(cat "$P/node_modules/.installed" 2>/dev/null)"
+check "base not on origin"         refused "$(run start fix/x project/none)"
+check "project links copied"       ref "$(cat "$P/supabase/.temp/project-ref" 2>/dev/null)"
+export FAKE_NPM_FAILS=1
+check "setup cut off"              refused "$(run start fix/15)"
+unset FAKE_NPM_FAILS
+check "next start finishes it"     "ok done" "$(run start fix/15) $(cat "$W/fix-15/node_modules/.installed" 2>/dev/null)"
+rm -rf "$W/fix-15"
+check "folder deleted by hand"     "ok yes" "$(run start fix/15) $([ -d "$W/fix-15" ] && echo yes || echo no)"
+check "unreadable dependency"      "ok no" "$(chmod 000 node_modules/pkg/i; run start fix/17) $(chmod 644 node_modules/pkg/i; [ -e "$W/fix-17/node_modules/node_modules" ] && echo yes || echo no)"
+
+git clone -q "$TMP/origin.git" "$TMP/other"
+(cd "$TMP/other" && git switch -qc fix/13 origin/dev && git commit -q --allow-empty -m theirs && git push -q origin fix/13)
+check "pulls pushed commits"       "ok theirs" "$(run start fix/13) $(git -C "$W/fix-13" log -1 --format=%s)"
+(cd "$TMP/other" && git commit -q --allow-empty -m theirs2 && git push -q origin fix/13)
+git -C "$W/fix-13" commit -q --allow-empty -m mine
+check "diverged is reported"       "ok 1 mine" "$(run start fix/13) $(grep -c WARNING "$TMP/out") $(git -C "$W/fix-13" log -1 --format=%s)"
+
+mkdir -p "$W/fix-14/db" "$P/db"; echo a >"$W/fix-14/db/1.sql"; echo b >"$P/db/2.sql"; git -C "$P" add db; git -C "$P" commit -qm sql
+check "unmerged: both kinds"       "ok 2" "$(run unmerged db) $(grep -c 'sql (fix' "$TMP/out")"
+(cd "$TMP/other" && git switch -q dev && mkdir db && echo b >db/2.sql && git add -A && git commit -qm squashed && git push -q origin dev)
+check "unmerged: after a squash"   "ok db/1.sql" "$(run unmerged db) $(cut -d' ' -f1 "$TMP/out")"
+
+git -C "$W/fix-17" switch -q -c fix/17-m2
+check "folder has another branch"  "refused yes" "$(run start fix/17) $(grep -q 'fix/17-m2' "$TMP/out" && echo yes || echo no)"
+git -C "$W/fix-17" switch -q fix/17
 
 merged() { export FAKE_GH_MERGED="$1"; }
 merged ""
@@ -49,10 +72,20 @@ echo x >"$P/new"
 check "finish: uncommitted work"   refused "$(run finish fix/12-dates)"
 check "keeps that work"            x "$(cat "$P/new" 2>/dev/null)"
 rm "$P/new"
+echo note >"$P/WRAP_UP.md"
+check "finish: ignored file"       "refused yes" "$(run finish fix/12-dates) $(grep -q WRAP_UP "$TMP/out" && echo yes || echo no)"
+rm "$P/WRAP_UP.md"; echo changed >"$P/apps/web/.env.local"
+check "finish: changed .env"       refused "$(run finish fix/12-dates)"
+echo secret >"$P/apps/web/.env.local"
 check "finish"                     ok "$(run finish fix/12-dates)"
 check "folder gone"                no "$([ -e "$P" ] && echo yes || echo no)"
 check "branch gone"                "" "$(git branch --list fix/12-dates)"
 check "others stay"                yes "$([ -d "$W/fix-13" ] && echo yes || echo no)"
+git branch fix/20 origin/dev; merged "$(git rev-parse fix/20)"
+check "finish: branch only"        "ok " "$(run finish fix/20) $(git branch --list fix/20)"
+merged "$(git rev-parse fix/17)"; mkdir "$W/fix-17/node_modules/ro"; touch "$W/fix-17/node_modules/ro/f"; chmod 555 "$W/fix-17/node_modules/ro"
+check "finish: folder in use"      "refused  yes" "$(run finish fix/17) $(git branch --list fix/17) $(grep -q 'by hand' "$TMP/out" && echo yes || echo no)"
+chmod 755 "$W/fix-17/node_modules/ro"
 git remote set-url origin "$TMP/gone.git"
 check "origin unreachable"         refused "$(run start fix/16)"
 finish

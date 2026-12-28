@@ -73,7 +73,7 @@ A project opts in to `stop-gate` with a `gate` script in `package.json` (lint, t
 
 The evidence `merge-guard` reads is stored on GitHub as commit statuses: `nic/review`, and `nic/tests` where CI doesn't run (`nic/partial` for a child PR whose other suites only run in CI). `scripts/record-status.sh` writes them. The hooks catch the normal commands. They are a guard rail, not a security boundary.
 
-To work on several issues at the same time, open one session per issue. `issue-to-pr` gives each its own folder in `.claude/worktrees/`, the same place Claude Code uses, and removes it after the merge. `scripts/worktree.sh` does both. For a worktree without an issue, ask Claude Code for one: that is built in.
+To work on several issues at the same time, open one session per issue. `issue-to-pr` gives each its own folder in `.claude/worktrees/`, the same place Claude Code uses, and removes it after the merge. `scripts/worktree.sh` does both. If your tests or linter run from the repo root, exclude `.claude/`, or the main folder also checks the code in the worktrees. For a worktree without an issue, ask Claude Code for one: that is built in.
 
 **Agents**
 
