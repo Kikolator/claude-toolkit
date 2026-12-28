@@ -55,6 +55,11 @@ unset FAKE_PR;                   check "PR can't be read"   deny "$(guard 'gh pr
 # Child PR into a project branch: green, no review needed
 pr project/42-trials "$OK";      check "child, green"       allow "$(guard 'gh pr merge 5 --squash')"
 pr project/42-trials "$TESTS";   check "child, local tests" allow "$(guard 'gh pr merge 5 --squash')"
+PARTIAL='{"__typename":"StatusContext","context":"nic/partial","state":"SUCCESS"}'
+PARTIAL_RED='{"__typename":"StatusContext","context":"nic/partial","state":"FAILURE"}'
+pr project/42-trials "$PARTIAL"; check "child, partial run"  allow "$(guard 'gh pr merge 5 --squash')"
+pr project/42-trials "$PARTIAL_RED"; check "child, partial red" deny "$(guard 'gh pr merge 5 --squash')"
+pr dev "$PARTIAL" "$REVIEW";     check "dev, partial run"    deny  "$(guard 'gh pr merge 5 --squash')"
 pr project/42-trials;            check "child, no evidence" deny  "$(guard 'gh pr merge 5 --squash')"
 
 # Into the release branch: always the user's call, and never while red
@@ -195,7 +200,9 @@ check "unknown branch"           deny  "$(guard 'git push origin "$BRANCH"')"
 check "folder in a variable"     deny  "$(guard "S=$TMP/repo; cd \$S; git push")"
 check "same, branch named"       allow "$(guard "S=$TMP/repo; cd \$S; git push -q origin feat/x")"
 check "same, dev named"          ask   "$(guard "S=$TMP/repo; cd \$S; git push origin dev")"
-check "message says what to do"  yes   "$(jq -n '{tool_name:"Bash",cwd:"/",tool_input:{command:"cd $S; git push"}}' | "$HOOKS/merge-guard.sh" | grep -q 'git push origin <branch>' && echo yes)"
+check "message says what to do"  yes   "$(jq -n '{tool_name:"Bash",cwd:"/",tool_input:{command:"cd $S; git push"}}' | "$HOOKS/merge-guard.sh" | grep -q 'git push -u origin <branch>' && echo yes)"
+check "without HOME, cd ~"       deny  "$(unset HOME; guard 'cd ~ && git push' "$TMP/repo")"
+check "without HOME, bare cd"    deny  "$(unset HOME; guard 'cd && git push' "$TMP/repo")"
 check "without HOME"             ask   "$(unset HOME; guard 'git push origin main')"
 REAL="$TMP/real"; git init -q -b feat/x "$REAL"; mkdir "$REAL/sub"
 git -C "$REAL" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x; git -C "$REAL" branch dev

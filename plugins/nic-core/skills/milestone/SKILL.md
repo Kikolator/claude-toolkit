@@ -45,7 +45,7 @@ Never build on `main` or `dev`. When `issue-to-pr` has set up a branch, use it. 
 
 - Write the smallest change that turns the tests green, then run the full suite. Repeat until all of it passes.
 - Take the commands from the project's rules or package scripts (for example `gate` and `test:all`). If there are none, run lint, the type check and the unit tests one by one.
-- A skipped test counts as a failure. So does an older test that this work breaks. The only exception is a child PR whose database or browser tests can only run in CI: `issue-to-pr` says when that is allowed.
+- A skipped test counts as a failure. So does an older test that this work breaks.
 - Change the database only through migrations and generated types. Run database and browser tests against local or staging services, never production.
 - Look up library docs through an MCP server or the web before using an API you aren't sure of. Ask before adding a dependency when attended. When unattended, add one only if the milestone clearly needs it, use the latest stable version, and say so.
 - Stay inside the milestone. Note other problems in the report.
@@ -63,7 +63,7 @@ Turn anything that could break again into a browser test. If no browser tool is 
 
 ## 7. Record
 
-- Tick the milestone in the issue or task list, only when everything is green.
+- Tick the milestone in the issue or task list, only when everything is green. When a suite only runs in CI, leave the box open and say so: `issue-to-pr` ticks it when that run is green.
 - Add one short entry to the decisions file for each choice that isn't obvious from the code.
 - If commands, env vars or layout changed, update the project's rules file.
 - List steps only a person can do: secrets, hosted settings, real-device checks.
@@ -81,7 +81,7 @@ Five lines at most: what shipped, test counts (unit, database, browser, skipped)
 
 ## Rules
 
-- Never mark a milestone done with a red or skipped test, and never start the next one.
+- Never mark a milestone done with a red or skipped test, or while a suite still has to run in CI, and never start the next one.
 - Never weaken or delete a test to get to green. If a test is wrong, say so and correct it against the spec.
 - After three failed attempts at the same test, stop. End the message with a line starting `NEEDS YOU:` that says what is red, what you tried and what you need.
 - A milestone that can't be finished is reported as not finished, with what is left.
