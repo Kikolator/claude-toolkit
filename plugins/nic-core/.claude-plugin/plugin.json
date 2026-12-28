@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "nic-core",
-  "description": "Stack-agnostic workflow skills and review subagents: worktrees, issue-to-PR, milestone runs, release planning, session handoff, commit/push/PR, plus comment, dependency, doc, type and verification agents.",
-  "version": "1.2.1",
+  "description": "Stack-agnostic workflow skills and review subagents: issue-to-PR in its own worktree, milestone runs, release planning, session handoff, commit/push/PR, plus comment, dependency, doc, type and verification agents.",
+  "version": "1.3.0",
   "author": {
     "name": "Nic Pijpers",
     "email": "nic@savage-coworking.com"

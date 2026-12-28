@@ -21,8 +21,8 @@ A plugin dir may also hold `commands/`, `hooks/`, `scripts/`, `.mcp.json`, and `
 
 ## Plugins
 
-- **`nic-core`** — stack-agnostic. Assumes only git and `gh`. Workflow skills (worktrees,
-  issue-to-PR, milestone runs, release planning, session handoff) and generic review agents.
+- **`nic-core`** — stack-agnostic. Assumes only git and `gh`. Workflow skills (issue-to-PR
+  in its own worktree, milestone runs, release planning, session handoff) and generic review agents.
 - **`nic-nextjs-supabase`** — assumes Next.js App Router, Supabase, Vitest, Playwright.
   Scaffolding, E2E, PR test-plan verification, and stack-specific review agents.
 
