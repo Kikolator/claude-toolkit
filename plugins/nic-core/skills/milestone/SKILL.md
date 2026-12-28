@@ -1,6 +1,6 @@
 ---
 name: milestone
-description: Run one milestone from the project's spec and task list end to end (plan, tests first, build, full suite, docs, commit). Use when the user says "next milestone", "do milestone N", "do phase N", "next task on the list" or "continue the build".
+description: Build one milestone tests first, from a GitHub issue or the project's task list, until everything is green (plan, failing tests, build, full suite, visual check, docs, commit). Use when the user says "next milestone", "do milestone N", "do phase N", "next task on the list" or "continue the build". For a whole GitHub issue up to the merge, use issue-to-pr.
 argument-hint: "[milestone, phase or task] [unattended]"
 ---
 
@@ -8,59 +8,80 @@ argument-hint: "[milestone, phase or task] [unattended]"
 
 Request: $ARGUMENTS
 
-This skill names no project. Everything specific (where the spec is, which commands are the gate, how commits look) comes from the project's `CLAUDE.md` and the repo itself. Where this skill and `CLAUDE.md` disagree, `CLAUDE.md` wins.
+Everything specific (where the spec is, which commands are the gate, how commits look) comes from the project's `AGENTS.md` or `CLAUDE.md` and the repo itself. Where this skill disagrees with them, they win.
 
-A milestone is the smallest unit on the task list that ships on its own: a numbered phase, or one open item inside a large phase. One milestone, one branch, one pull request.
+A milestone is the smallest piece of work that ships on its own, with one outcome and a "Done when" line.
+
+**Unattended** means: no plan approval, and no PR of your own unless the caller asks for one. It applies when the request says so or when `issue-to-pr` runs this skill.
 
 ## 1. Orient
 
-- Read `CLAUDE.md`. Find the spec and the task list it names. If it names none, look for `docs/SPEC.md`, `docs/TODO.md`, `TODO.md`, `ROADMAP.md`.
-- Pick the milestone. If the request names one, use it. If not, read the "current milestone" or status note, then take the first open item in list order that is not waiting on a person or an open question.
-- Read that item, its "Done when" line, every spec section it points to, and the decisions file if there is one.
-- Stop and ask before building when: the spec and the request disagree, the item is outside the spec's scope, the item has an unanswered question, or it needs a new dependency or account.
+- Find the milestone, in this order: the one the request names, the first open box under `## Milestones` in the GitHub issue being worked on, the first open item in the project's task list (`docs/TODO.md`, `TODO.md`, `ROADMAP.md`) that isn't waiting on a person.
+- Read its "Done when" line, every spec section it points to, and the decisions file if there is one.
+- Run the gate before changing anything. If it is already red, stop: that is a `NEEDS YOU:`.
+- Stop and ask when the spec and the request disagree, a question about it is unanswered, or it needs a new paid service or account.
 
 ## 2. Plan
 
-Write a plan of 15 lines at most: what will be built, the acceptance tests you will write, and what you will not touch. Show it and wait for "go". Skip the wait only when the request says unattended, or the session cannot ask.
+At most 15 lines: what will be built, the tests you will write, and what you won't touch. Show it and wait for "go". When unattended, post it and carry on.
 
 ## 3. Branch
 
-Never build on the default branch. Start a branch (or worktree) from the latest default branch, named the way the existing branches are named.
+Never build on `main` or `dev`. When `issue-to-pr` has set up a branch, use it. Otherwise start one from the latest development branch, named the way existing branches are named.
 
 ## 4. Tests first
 
-Write the acceptance tests from the spec and the "Done when" line before the code. Run them and check that they fail for the right reason, not on an import or a typo.
+1. Write the tests from the "Done when" line, before any implementation. Test what the user should get, not how the code does it.
+2. Run them. Each must fail because the behaviour is missing, not because of an import, a typo or a broken fixture. A test that passes already proves nothing: fix it or drop it.
+3. Commit them on their own, with the failure reason in the commit message:
+
+   ```
+   test(booking): one confirmation email per booking
+
+   Fails as expected: 2 emails sent, expected 1
+   ```
 
 ## 5. Build
 
-- Implement until the fast gate is green, then run the full suite. Loop until both are fully green.
-- Take the commands from `CLAUDE.md` or the package scripts (for example a `gate` and a `test:all` script). If there are none, run lint, the type check and the unit tests one by one.
-- Change the database only the way the project says to (migrations, generated types). Run database and browser tests against local services only.
-- Stay inside the milestone. Note other problems you find in the report, do not fix them here.
+- Write the smallest change that turns the tests green, then run the full suite. Repeat until all of it passes.
+- Take the commands from the project's rules or package scripts (for example `gate` and `test:all`). If there are none, run lint, the type check and the unit tests one by one.
+- A skipped test counts as a failure. So does an older test that this work breaks.
+- Change the database only through migrations and generated types. Run database and browser tests against local or staging services, never production.
+- Look up library docs through an MCP server or the web before using an API you aren't sure of. Ask before adding a dependency when attended. When unattended, add one only if the milestone clearly needs it, use the latest stable version, and say so.
+- Stay inside the milestone. Note other problems in the report.
 
 ## 6. Look at it
 
-For any UI work, open it in a browser tool at 390x844 and at 1440x900, take screenshots and fix what looks off. Check empty, loading and error states, and that animations respect reduced motion. Update visual baselines only when the change is intended, and say so. If no browser tool is available, say that the UI was not looked at.
+For UI work, open it in a real browser: Claude in Chrome when it is available, otherwise another browser tool. Go through the main action at 390x844 first, then 1440x900, take screenshots and look at them. Check:
+
+- nothing is cut off, overlapping or scrolling sideways,
+- touch targets are at least 44x44 pixels and inputs don't zoom the page,
+- loading, empty and error states exist and make sense,
+- it works with the keyboard, contrast is sufficient, and reduced motion is respected.
+
+Turn anything that could break again into a browser test. If no browser tool is available, say that the UI wasn't looked at.
 
 ## 7. Record
 
-- Tick the finished items in the task list and update its status note, with the date.
-- Add one short entry to the decisions file for each choice that is not obvious from the code.
-- If the build changed commands, env vars or layout, update `CLAUDE.md` to match.
-- Add follow-ups for a person as open items in the task list: production or hosted steps (deploys, hosted migrations, secrets), placeholders, questions.
+- Tick the milestone in the issue or task list, only when everything is green.
+- Add one short entry to the decisions file for each choice that isn't obvious from the code.
+- If commands, env vars or layout changed, update the project's rules file.
+- List steps only a person can do: secrets, hosted settings, real-device checks.
 
 ## 8. Commit and hand over
 
-- Run the gate one last time, then commit in the style of `git log`. Small focused commits are fine.
-- If the project works through pull requests, push the branch and open one. Never merge it, never push to the default branch.
-- Do not deploy, run migrations against a hosted database, or change secrets. Those are follow-ups for a person.
+Run the full suite one last time and commit in the style of `git log`.
+
+- **Unattended:** return to the caller with the report.
+- **Attended:** push the branch and open a PR if the project works that way. Merging is up to `issue-to-pr` or the user.
 
 ## 9. Report
 
-Five lines at most: what shipped, test counts (unit, database, browser), where it lives (branch or pull request), and what needs the user (decisions, env vars, hosted steps).
+Five lines at most: what shipped, test counts (unit, database, browser, skipped), where it lives, and what needs the user.
 
 ## Rules
 
-- Never mark a milestone done with a red or skipped test. If a test cannot pass yet, leave the item open and say why.
-- Never weaken or delete a test to get to green. If a test is wrong, say so and fix it against the spec.
-- A milestone that cannot be finished is reported as not finished, with what is left.
+- Never mark a milestone done with a red or skipped test, and never start the next one.
+- Never weaken or delete a test to get to green. If a test is wrong, say so and correct it against the spec.
+- After three failed attempts at the same test, stop. End the message with a line starting `NEEDS YOU:` that says what is red, what you tried and what you need.
+- A milestone that can't be finished is reported as not finished, with what is left.

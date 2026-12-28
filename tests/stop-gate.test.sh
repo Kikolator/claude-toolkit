@@ -34,6 +34,10 @@ check "same state again"            0 "$(stop)"; check "gate not rerun" 1 "$(run
 echo c >>app.ts
 check "changed again"               0 "$(stop)"; check "gate rerun" 2 "$(runs)"
 
+repo writes
+echo 'date +%s%N >generated.txt; exit 0' >gate.sh
+check "gate that writes files"      0 "$(stop)"; check "not rerun after its own output" 0 "$(stop)"; check "ran once" 1 "$(runs)"
+
 repo red
 echo 'echo "1 test failed"; exit 1' >gate.sh
 check "red blocks"                  2 "$(stop)"

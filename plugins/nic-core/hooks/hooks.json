@@ -1,0 +1,20 @@
+{
+  "description": "Keeps Claude working while tests are red or skipped, and guards merges.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/stop-gate.sh", "timeout": 600 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__.*merge_pull_request.*",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/merge-guard.sh", "timeout": 60 }
+        ]
+      }
+    ]
+  }
+}
