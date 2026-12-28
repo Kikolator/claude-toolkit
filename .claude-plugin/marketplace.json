@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "nic-core",
-      "description": "Stack-agnostic workflow skills and review subagents: worktrees, issue-to-PR, release planning, session handoff, commit/push/PR, plus comment, dependency, doc, type and verification agents.",
+      "description": "Stack-agnostic workflow skills and review subagents: worktrees, issue-to-PR, milestone runs, release planning, session handoff, commit/push/PR, plus comment, dependency, doc, type and verification agents.",
       "category": "productivity",
       "source": "./plugins/nic-core"
     },

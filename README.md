@@ -2,7 +2,7 @@
 
 A Claude Code **plugin marketplace** — Nic Pijpers' reusable skills, subagents, and `CLAUDE.md` templates for Next.js / Supabase / TypeScript work.
 
-Two plugins, 8 skills, 14 subagents, zero dependencies.
+Two plugins, 9 skills, 14 subagents, zero dependencies.
 
 ## Install
 
@@ -50,7 +50,7 @@ A directory named `plugins` loads every child, so that picks up both.
 
 ### `nic-core` — stack-agnostic
 
-Workflow and review tooling that applies to any repo. ~1.6k always-on tokens.
+Workflow and review tooling that applies to any repo. ~1.7k always-on tokens.
 
 **Skills**
 
@@ -59,6 +59,7 @@ Workflow and review tooling that applies to any repo. ~1.6k always-on tokens.
 | **worktree-setup** | Creates a git worktree on a conventionally-named branch off the latest origin default branch, in a sibling `reponame.worktrees/` dir. |
 | **issue-to-pr** | Takes a GitHub issue end to end: worktree, implement, open PR, independent review, act on findings, work the test plan, notify you when it needs you. |
 | **issue-release-planner** | Turns open GitHub issues into a sequenced implementation and release plan, batched by PR and classified by semver impact. |
+| **milestone** | Runs one milestone from the project's spec and task list end to end: plan, tests first, build, full suite, docs, commit or PR. |
 | **commit-push-pr** | Commits staged changes, pushes, and opens a PR with a structured description. |
 | **wrap-up** | Saves session context to a `WRAP_UP.md` handoff for the next session. |
 
@@ -106,6 +107,7 @@ Just ask in natural language — Claude picks the right skill or agent.
 > Spin up a worktree for the webhook work    → worktree-setup
 > Take issue #42                             → issue-to-pr
 > What should I work on first?               → issue-release-planner
+> Do the next milestone                      → milestone
 > Review the changes I just made             → code-reviewer
 > Check the error handling in my API routes  → silent-failure-hunter
 > Check this migration before I run it       → migration-checker
