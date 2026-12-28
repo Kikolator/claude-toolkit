@@ -6,11 +6,13 @@
 #   into any other branch     green checks (a child PR into its project branch)
 #
 # "Green" means no check is red or running, and at least one test check ran. A
-# repo without CI on that branch records its local run as the status nic/tests.
+# repo without CI on that branch records its local run as the status nic/tests. A
+# child PR may also have nic/partial, when its other suites only run in CI.
 # This catches the normal commands. It is a guard rail, not a security boundary.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INPUT="$(cat)"
+HOME="${HOME:-}" # unset in some services; an error here would let everything pass
 
 for need in jq perl; do
   command -v "$need" >/dev/null 2>&1 && continue
@@ -42,14 +44,19 @@ SWITCHED="" # branch checked out earlier in this same command
 SWITCHED_DIR=""
 
 folder() { # folder <base> <path> -> absolute path, or nothing when unknown
+  [ -n "$2" ] || return 0
+  case "$HOME$2" in "~"*) return 0 ;; esac # a ~ without HOME
   case "$2" in "~") set -- "$1" "$HOME" ;; "~/"*) set -- "$1" "$HOME/${2#\~/}" ;; esac
   case "$2" in /*) ;; *) [ -n "$1" ] || return 0; set -- "$1" "$1/$2" ;; esac
   (cd "$2" 2>/dev/null && pwd)
 }
 shared() { case "$1" in main | master | dev | develop) return 0 ;; */*) return 1 ;; *-dev) return 0 ;; esac; return 1; }
 
+# The top folder of the repo that a folder is in.
+top() { git -C "${1:-/nowhere}" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$1"; }
+
 current_branch() { # current_branch <folder>
-  if [ -n "$SWITCHED" ] && [ "$SWITCHED_DIR" = "$1" ]; then printf '%s' "$SWITCHED"
+  if [ -n "$SWITCHED" ] && [ "$SWITCHED_DIR" = "$(top "$1")" ]; then printf '%s' "$SWITCHED"
   elif [ -n "$1" ]; then git -C "$1" branch --show-current 2>/dev/null
   else printf '?'; fi
 }
@@ -88,7 +95,7 @@ git_command() {
           git -C "$dir" show-ref -q --verify "refs/heads/$ref" ||
             git -C "$dir" show-ref -q --verify "refs/remotes/origin/$ref" || return
         fi
-        SWITCHED="$ref"; SWITCHED_DIR="$dir"
+        SWITCHED="$ref"; SWITCHED_DIR="$(top "$dir")"
       fi
       return ;;
     push) ;;
@@ -111,13 +118,13 @@ git_command() {
           HEAD | @ | '$(git branch --show-current)' | '$(git rev-parse --abbrev-ref HEAD)') ref="$branch" ;;
           *'$'* | *'`'*) ref="?" ;;
         esac
-        [ "$ref" != "?" ] || decide deny "Write the branch name out in the push, so it is clear where it goes."
+        [ "$ref" != "?" ] || decide deny "Write the branch name out instead of a variable: git push -u origin <branch>."
         ! shared "$ref" || ask "This pushes straight to $ref instead of going through a pull request." ;;
     esac
     shift
   done
   [ $named = 0 ] && [ $tags = 0 ] || return
-  [ "$branch" != "?" ] || decide deny "Name the remote and the branch in the push, so it is clear where it goes."
+  [ "$branch" != "?" ] || decide deny "The folder this push runs in is not clear, so neither is the branch. Write it out: git push -u origin <branch>."
   ! shared "$branch" || ask "The current branch is $branch, so this push skips the pull request."
 }
 
@@ -236,11 +243,12 @@ esac
 
 # A green deploy preview says nothing about the tests. The job name decides, or
 # the workflow name when no job is named after tests.
-printf '%s' "$INFO" | jq -e '
+CHILD=true; ! shared "$BASE" || CHILD=false
+printf '%s' "$INFO" | jq -e --argjson child "$CHILD" '
   def tests: test("(^|[^a-z])(ci|tests?|units?|e2e|gate|verify|quality|vitest|jest|pytest|playwright|cypress)([^a-z]|$)"; "i");
   def green: .conclusion == "SUCCESS" or .state == "SUCCESS";
   [.statusCheckRollup[]? | {name: (.name // .context // ""), workflow: (.workflowName // ""), green: green}] as $all
-  | any($all[]; .green and (.name | tests))
+  | any($all[]; .green and ((.name | tests) or ($child and .name == "nic/partial")))
     or ((any($all[]; .name | tests) | not) and any($all[]; .green and (.workflow | tests)))' >/dev/null ||
   decide deny "No check named after tests passed on $PR. Run the full suite and record it with record-status.sh tests."
 [ "$SQUASH" = 1 ] || decide deny "Squash merge into $BASE: add --squash."
