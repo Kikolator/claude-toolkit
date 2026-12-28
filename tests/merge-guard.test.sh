@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "$0")/lib.sh"
 
-OK='{"__typename":"CheckRun","name":"Lint","status":"COMPLETED","conclusion":"SUCCESS"}'
+OK='{"__typename":"CheckRun","name":"Test (unit)","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"}'
 RED='{"__typename":"CheckRun","name":"Test","status":"COMPLETED","conclusion":"FAILURE"}'
 RUNNING='{"__typename":"CheckRun","name":"Build","status":"IN_PROGRESS","conclusion":""}'
 REVIEW='{"__typename":"StatusContext","context":"nic/review","state":"SUCCESS"}'
@@ -65,7 +65,10 @@ pr main "$RED";                  check "main, red"          deny "$(guard 'gh pr
 # Ways around gh pr merge
 pr dev "$OK" "$REVIEW"
 check "api merge"                deny  "$(guard 'gh api -X PUT repos/a/b/pulls/5/merge')"
-check "api merge check is read"  deny  "$(guard 'gh api repos/a/b/pulls/5/merge -X PUT')"
+check "api merge, flag last"     deny  "$(guard 'gh api repos/a/b/pulls/5/merge -X PUT')"
+check "api merge state is read"  allow "$(guard 'gh api repos/a/b/pulls/5/merge')"
+check "api branch merge"         deny  "$(guard 'gh api -X POST repos/a/b/merges -f base=main -f head=dev')"
+check "graphql merge"            deny  "$(guard "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'")"
 check "push to main"             ask   "$(guard 'git push origin main')"
 check "push HEAD to dev"         ask   "$(guard 'git push origin HEAD:dev')"
 check "push a branch"            allow "$(guard 'git push -u origin feat/main-menu')"
@@ -74,6 +77,87 @@ git init -q -b dev "$TMP/repo"
 check "bare push on dev"         ask   "$(guard 'git push' "$TMP/repo")"
 git -C "$TMP/repo" checkout -q -b feat/x
 check "bare push on a branch"    allow "$(guard 'git push' "$TMP/repo")"
+
+# Shell forms people really type, with a PR into main
+pr main "$OK"
+while IFS= read -r c; do check "asks: $c" ask "$(guard "$c")"; done <<'EOF'
+gh -R a/b pr merge 5 --squash
+if true; then gh pr merge 5 --merge; fi
+for i in 1; do gh pr merge 5 --merge; done
+{ gh pr merge 5 --merge; }
+time gh pr merge 5 --merge
+command gh pr merge 5 --merge
+timeout 60 gh pr merge 5 --merge
+! gh pr merge 5 --merge
+env X=y gh pr merge 5 --merge
+GH_TOKEN="$(gh auth token)" gh pr merge 5 --merge
+/opt/homebrew/bin/gh pr merge 5 --merge
+gh pr merge --merge 5
+echo "$(gh pr merge 5 --merge)"
+(gh pr merge 5 --merge) 2>&1 | tail -3
+EOF
+check "continued words"          ask   "$(guard $'gh pr \\\n merge 5 --merge')"
+check "heredoc fed to bash"      ask   "$(guard $'bash <<EOF\ngh pr merge 5 --merge\nEOF')"
+
+pr dev "$OK" "$REVIEW"
+check "continued lines"          allow "$(guard $'gh pr merge 5 \\\n  --squash \\\n  --match-head-commit abc')"
+check "continued admin"          deny  "$(guard $'gh pr merge 5 --squash \\\n  --admin')"
+: >"$FAKE_GH_LOG"; guard $'gh pr merge 5 --squash \\\n  -R other/repo' >/dev/null
+check "checks the named repo"    1     "$(grep -c 'R other/repo' "$FAKE_GH_LOG")"
+: >"$FAKE_GH_LOG"; guard 'GH_REPO=other/repo gh pr merge 5 --squash' >/dev/null
+check "GH_REPO"                  1     "$(grep -c 'R other/repo' "$FAKE_GH_LOG")"
+check "quoted ampersand"         allow "$(guard 'gh pr merge 5 --subject "a & b" --squash')"
+check "help"                     allow "$(guard 'gh pr merge --help')"
+check "cd to a real folder"      allow "$(guard "cd $TMP && gh pr merge 5 --squash")"
+check "merge, then push to dev"  ask   "$(guard 'gh pr merge 5 --squash && git push origin dev')"
+
+# Text about merging is not merging
+pr dev
+while IFS= read -r c; do check "text: $c" allow "$(guard "$c")"; done <<'EOF'
+git commit -m "docs: a; gh pr merge is guarded"
+git commit -m "fix guard (gh pr merge without a number)"
+git push origin feat/y # not main
+grep -rn 'git push origin main' docs
+EOF
+check "heredoc body"             allow "$(guard $'gh pr create --title x --body "$(cat <<\'EOF\'\n## Test plan\n- don\'t (yet)\ngh pr merge 5\ngit push origin main\nEOF\n)"')"
+check "heredoc commit"           allow "$(guard $'git commit -F - <<EOF\nfix: x\n\ngit push origin main\nEOF')"
+check "command after a heredoc"  ask   "$(guard $'cat >x <<EOF\nhi\nEOF\ngit push origin main')"
+
+# What counts as tested
+VERCEL='{"__typename":"StatusContext","context":"Vercel","state":"SUCCESS"}'
+SKIPPED='{"__typename":"CheckRun","name":"Test","workflowName":"CI","status":"COMPLETED","conclusion":"SKIPPED"}'
+OLD='{"__typename":"CheckRun","name":"Test","workflowName":"CI","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-01-01T10:00:00Z"}'
+NEW='{"__typename":"CheckRun","name":"Test","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T10:05:00Z"}'
+pr project/42 "$VERCEL";         check "only a preview"      deny  "$(guard 'gh pr merge 5 --squash')"
+pr dev "$SKIPPED" "$REVIEW";     check "only a skipped test" deny  "$(guard 'gh pr merge 5 --squash')"
+pr dev "$SKIPPED" "$OK" "$REVIEW"; check "one skipped job"   allow "$(guard 'gh pr merge 5 --squash')"
+pr dev "$OLD" "$NEW" "$REVIEW";  check "superseded run"      allow "$(guard 'gh pr merge 5 --squash')"
+pr dev "$OLD" "$REVIEW";         check "cancelled run"       deny  "$(guard 'gh pr merge 5 --squash')"
+pr mobile-dev "$OK";             check "other dev branch"    deny  "$(guard 'gh pr merge 5 --squash')"
+
+# Pushes, from a repo on dev and from elsewhere
+git -C "$TMP/repo" checkout -q -b dev
+while IFS= read -r c; do check "on dev: $c" ask "$(guard "$c" "$TMP/repo")"; done <<'EOF'
+git push 2>&1
+git push 2>&1 | tail -5
+git push; echo done
+git push origin HEAD
+git push -u origin HEAD
+git push origin "$(git branch --show-current)"
+git push --force-with-lease
+EOF
+check "new branch, then push"    allow "$(guard 'git switch -c feat/y && git push' "$TMP/repo")"
+check "push only tags"           allow "$(guard 'git push --tags' "$TMP/repo")"
+check "dry run"                  allow "$(guard 'git push --dry-run origin main' "$TMP/repo")"
+check "cd, then push"            ask   "$(guard 'cd repo && git push')"
+check "git -C push"              ask   "$(guard "git -C $TMP/repo push")"
+check "checkout main, push"      ask   "$(guard 'git checkout main && git merge dev && git push')"
+check "quoted main"              ask   "$(guard 'git push origin "main"')"
+check "git -c push"              ask   "$(guard 'git -c k=v push origin main')"
+check "push in an if"            ask   "$(guard 'if git push origin main; then echo ok; fi')"
+check "push everything"          ask   "$(guard 'git push --all')"
+check "delete dev"               ask   "$(guard 'git push origin --delete dev')"
+check "unknown branch"           deny  "$(guard 'git push origin "$BRANCH"')"
 
 # MCP merge tools
 out="$(printf '{"tool_name":"mcp__github__merge_pull_request","tool_input":{}}' | "$HOOKS/merge-guard.sh" | jq -r .hookSpecificOutput.permissionDecision)"

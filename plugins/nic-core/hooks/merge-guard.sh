@@ -5,93 +5,206 @@
 #   into dev or develop       green checks and a passed review (status nic/review)
 #   into any other branch     green checks (a child PR into its project branch)
 #
-# "Green" means every reported check passed and there is at least one. A repo
-# without CI on that branch can record its local run as the status nic/tests.
+# "Green" means no check is red or running, and at least one test check ran. A
+# repo without CI on that branch records its local run as the status nic/tests.
 # This catches the normal commands. It is a guard rail, not a security boundary.
 set -uo pipefail
-
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INPUT="$(cat)"
+
+for need in jq perl; do
+  command -v "$need" >/dev/null 2>&1 && continue
+  case "$INPUT" in
+    *"pr merge"* | *merge_pull_request* | *"git push"*)
+      echo "merge-guard needs $need to check merges and pushes. Install $need first." >&2; exit 2 ;;
+  esac
+  exit 0
+done
 
 decide() { # decide <deny|ask> <reason>
   jq -n --arg d "$1" --arg r "$2" \
     '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:$d,permissionDecisionReason:$r}}'
   exit 0
 }
+ASK=""
+ask() { [ -n "$ASK" ] || ASK="$1"; } # a later deny still wins
 
-if ! command -v jq >/dev/null 2>&1; then
-  case "$INPUT" in
-    *"pr merge"* | *merge_pull_request* | *"git push"*)
-      echo "merge-guard needs jq to check merges and pushes. Install jq first." >&2; exit 2 ;;
+case "$(printf '%s' "$INPUT" | jq -r '.tool_name // empty')" in
+  *merge_pull_request*) decide deny "Merge with: gh pr merge <number> --squash. That way the checks and the review are verified first." ;;
+esac
+CMD="$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty')"
+case "$CMD" in *gh* | *git*) ;; *) exit 0 ;; esac
+WORDS="$(printf '%s' "$CMD" | perl "$HERE/shell-commands.pl")" || decide deny "merge-guard could not read this command. Split it into simpler ones."
+
+HERE_DIR="$(printf '%s' "$INPUT" | jq -r '.cwd // empty')" # empty: folder unknown
+[ -d "$HERE_DIR" ] || HERE_DIR=""
+SWITCHED="" # branch checked out earlier in this same command
+SWITCHED_DIR=""
+
+folder() { # folder <base> <path> -> absolute path, or nothing when unknown
+  case "$2" in "~") set -- "$1" "$HOME" ;; "~/"*) set -- "$1" "$HOME/${2#\~/}" ;; esac
+  case "$2" in /*) ;; *) [ -n "$1" ] || return 0; set -- "$1" "$1/$2" ;; esac
+  (cd "$2" 2>/dev/null && pwd)
+}
+shared() { case "$1" in main | master | dev | develop) return 0 ;; */*) return 1 ;; *-dev) return 0 ;; esac; return 1; }
+
+current_branch() { # current_branch <folder>
+  if [ -n "$SWITCHED" ] && [ "$SWITCHED_DIR" = "$1" ]; then printf '%s' "$SWITCHED"
+  elif [ -n "$1" ]; then git -C "$1" branch --show-current 2>/dev/null
+  else printf '?'; fi
+}
+
+git_command() {
+  local dir="$HERE_DIR" sub="" ref branch named=0 tags=0 create=0 remote="" count=0
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -C) dir="$(folder "$dir" "${2:-}")"; shift ;;
+      -c | --git-dir | --work-tree | --namespace) shift ;;
+      -*) ;;
+      *) sub="$1"; shift; break ;;
+    esac
+    [ $# -gt 0 ] && shift
+  done
+
+  case "$sub" in
+    checkout | switch)
+      ref=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --) return ;;
+          -b | -B | -c | -C | --create | --orphan) create=1 ;;
+          -) ref="?" ;;
+          -*) ;;
+          *) if [ $count -eq 0 ]; then ref="$1"; fi; count=$((count + 1)) ;;
+        esac
+        shift
+      done
+      # `git checkout main file.txt` restores a file, it doesn't switch.
+      if [ -n "$ref" ] && { [ $create = 1 ] || [ $count -le 1 ]; }; then
+        case "$ref" in *'$'* | *'`'*) ref="?" ;; esac
+        SWITCHED="$ref"; SWITCHED_DIR="$dir"
+      fi
+      return ;;
+    push) ;;
+    *) return ;;
   esac
+
+  branch="$(current_branch "$dir")"
+  for ref in "$@"; do case "$ref" in -n | --dry-run | -h | --help) return ;; esac; done
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --all | --mirror | --branches) ask "This pushes every branch, including the shared ones." ;;
+      --tags) tags=1 ;;
+      -o | --push-option | --repo | --receive-pack | --exec) [ $# -gt 1 ] && shift ;;
+      -*) ;;
+      *)
+        if [ -z "$remote" ]; then remote="$1"; shift; continue; fi
+        named=1
+        ref="${1#+}"; ref="${ref##*:}"; ref="${ref#refs/heads/}"
+        case "$ref" in
+          HEAD | @ | '$(git branch --show-current)' | '$(git rev-parse --abbrev-ref HEAD)') ref="$branch" ;;
+          *'$'* | *'`'*) ref="?" ;;
+        esac
+        [ "$ref" != "?" ] || decide deny "Write the branch name out in the push, so it is clear where it goes."
+        ! shared "$ref" || ask "This pushes straight to $ref instead of going through a pull request." ;;
+    esac
+    shift
+  done
+  [ $named = 0 ] && [ $tags = 0 ] || return
+  [ "$branch" != "?" ] || decide deny "Name the remote and the branch in the push, so it is clear where it goes."
+  ! shared "$branch" || ask "The current branch is $branch, so this push skips the pull request."
+}
+
+MERGES=0; PR=""; REPO=""; SQUASH=0; MERGE_DIR=""
+
+gh_command() {
+  local first="" second="" third="" repo="" squash=0 admin=0 auto=0 method="" fields=0 all=" $* " path
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -R | --repo) repo="${2:-}"; [ $# -gt 1 ] && shift ;;
+      --repo=*) repo="${1#--repo=}" ;;
+      -R?*) repo="${1#-R}"; repo="${repo#=}" ;;
+      --help) return ;;
+      --admin) admin=1 ;;
+      --auto) auto=1 ;;
+      --squash) squash=1 ;;
+      -X | --method) method="${2:-}"; [ $# -gt 1 ] && shift ;;
+      --method=*) method="${1#--method=}" ;;
+      -X?*) method="${1#-X}" ;;
+      -f | -F | --field | --raw-field | --input) fields=1; [ $# -gt 1 ] && shift ;;
+      -b | --body | --body-file | -t | --subject | --match-head-commit | -A | --author-email | -H | --header | -q | --jq | --template | --hostname | -p | --preview | --cache)
+        [ $# -gt 1 ] && shift ;;
+      --*) ;;
+      -*) case "$1" in *s*) squash=1 ;; esac ;;
+      *) if [ -z "$first" ]; then first="$1"; elif [ -z "$second" ]; then second="$1"; elif [ -z "$third" ]; then third="$1"; fi ;;
+    esac
+    shift
+  done
+
+  if [ "$first" = api ]; then
+    case "$all" in *mergePullRequest* | *enablePullRequestAutoMerge*) decide deny "Merge with: gh pr merge <number> --squash, not through the API." ;; esac
+    [ -n "$method" ] || { [ $fields = 1 ] && method=POST || method=GET; }
+    case "$method" in GET | get | HEAD) return ;; esac
+    path="${second%%\?*}"
+    case "$path" in
+      */pulls/*/merge | */merges | */merge-upstream) decide deny "Merge with: gh pr merge <number> --squash, not through the API." ;;
+      */git/refs/heads/*) ! shared "${path##*/git/refs/heads/}" || ask "This moves a shared branch through the API." ;;
+    esac
+    return
+  fi
+  [ "$first $second" = "pr merge" ] || return
+
+  MERGES=$((MERGES + 1))
+  [ $MERGES -eq 1 ] || decide deny "Merge one pull request per command."
+  [ $admin = 0 ] || decide deny "--admin skips the required checks. Get the checks green instead."
+  [ $auto = 0 ] || decide deny "Wait for the checks, then merge without --auto."
+  printf '%s' "$third" | grep -qE '^(https://[^[:space:]]+/pull/)?[0-9]+$' ||
+    decide deny "Give the pull request number: gh pr merge <number> --squash."
+  PR="$third"; REPO="$repo"; SQUASH=$squash; MERGE_DIR="$HERE_DIR"
+}
+
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  IFS=$'\x1f' read -r -a w <<<"$line"
+  case "${w[0]}" in
+    cd | pushd) HERE_DIR="$(folder "$HERE_DIR" "${w[1]:-$HOME}")" ;;
+    popd) HERE_DIR="" ;;
+    git) git_command "${w[@]}" ;;
+    gh) gh_command "${w[@]}" ;;
+  esac
+done <<<"$WORDS"
+
+if [ $MERGES = 0 ]; then
+  [ -z "$ASK" ] || decide ask "$ASK"
   exit 0
 fi
 
-TOOL="$(printf '%s' "$INPUT" | jq -r '.tool_name // empty')"
-case "$TOOL" in
-  *merge_pull_request*) decide deny "Merge with: gh pr merge <number> --squash. That way the checks and the review are verified first." ;;
-esac
-
-CMD="$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty')"
-DIR="$(printf '%s' "$INPUT" | jq -r '.cwd // empty')"
-case "$CMD" in *gh* | *git*) ;; *) exit 0 ;; esac
-[ -d "$DIR" ] && cd "$DIR"
-
-# Commands that start at a command position: line start, after ; & | ( or a
-# shell -c quote, with optional VAR=value in front.
-START="(^|[;&|(]|-c[[:space:]]+[\"'])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
-segments() { printf '%s\n' "$CMD" | grep -oE "${START}$1([[:space:]][^;&|]*)?\$|${START}$1[[:space:]][^;&|]*|${START}$1[;&|]"; }
-
-# The API route skips every check below.
-if segments 'gh[[:space:]]+api' | grep -qE 'pulls/[^/[:space:]]+/merge'; then
-  decide deny "Merge with: gh pr merge <number> --squash, not through the API."
-fi
-
-# Pushes straight to a shared branch.
-PUSHES="$(segments 'git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push')"
-if [ -n "$PUSHES" ]; then
-  if printf '%s\n' "$PUSHES" | grep -qE '[[:space:]:+](refs/heads/)?(main|master|dev|develop)([[:space:]"'\'']|$)'; then
-    decide ask "This pushes straight to a shared branch instead of going through a pull request."
-  fi
-  # No branch named: git pushes the current one.
-  if printf '%s\n' "$PUSHES" | grep -qE 'push([[:space:]]+-[^[:space:]]+)*([[:space:]]+[A-Za-z0-9_.-]+)?[[:space:]]*$'; then
-    case "$(git branch --show-current 2>/dev/null)" in
-      main | master | dev | develop) decide ask "The current branch is shared, so this push skips the pull request." ;;
-    esac
-  fi
-fi
-
-MERGES="$(segments 'gh[[:space:]]+pr[[:space:]]+merge')"
-[ -n "$MERGES" ] || exit 0
-
-[ "$(printf '%s\n' "$MERGES" | wc -l)" -eq 1 ] || decide deny "Merge one pull request per command."
-case "$MERGES" in
-  *--admin*) decide deny "--admin skips the required checks. Get the checks green instead." ;;
-  *--auto*) decide deny "Wait for the checks, then merge without --auto." ;;
-esac
-
-PR="$(printf '%s' "$MERGES" | grep -oE 'merge[[:space:]]+(https://[^[:space:]]+/pull/)?[0-9]+([[:space:]]|$)' | grep -oE '(https://[^[:space:]]+)?[0-9]+[[:space:]]*$' | tr -d '[:space:]')"
-[ -n "$PR" ] || decide deny "Put the pull request number right after merge: gh pr merge <number> --squash."
-
-REPO="$(printf '%s' "$MERGES" | grep -oE '(-R|--repo)[[:space:]=]+[^[:space:]]+' | head -1 | sed -E 's/^(-R|--repo)[[:space:]=]+//' | tr -d "\"'")"
-if [ -z "$REPO" ] && ! printf '%s' "$PR" | grep -q '^https'; then
-  if printf '%s\n' "$CMD" | grep -qE "${START}(cd|pushd)[[:space:]]"; then
-    decide deny "Name the repo with -R owner/name when the command also changes folder."
-  fi
-fi
-
 set -- pr view "$PR" --json state,isDraft,baseRefName,headRefOid,statusCheckRollup
-[ -n "$REPO" ] && set -- "$@" -R "$REPO"
+if [ -n "$REPO" ]; then set -- "$@" -R "$REPO"
+elif [ -n "$MERGE_DIR" ]; then cd "$MERGE_DIR" || exit 2
+else
+  case "$PR" in
+    https*) ;;
+    *) decide deny "Name the repo with -R owner/name, because the command changes to a folder that can't be checked." ;;
+  esac
+fi
 INFO="$(gh "$@" 2>/dev/null)" && [ -n "$INFO" ] || decide deny "Could not read pull request $PR, so its checks are unknown."
 
-# One line per check: <green|running|red> <name>. nic/review is handled apart.
-CHECKS="$(printf '%s' "$INFO" | jq -r '.statusCheckRollup[]? |
+# One line per check: <green|skipped|running|red> <name>. A cancelled run doesn't
+# count when the same check ran again later.
+CHECKS="$(printf '%s' "$INFO" | jq -r '
+  [.statusCheckRollup[]?] as $all | $all[] | . as $c |
   if .__typename == "StatusContext" then
     (if .state == "SUCCESS" then "green" elif (.state == "PENDING" or .state == "EXPECTED") then "running" else "red" end) + " " + .context
+  elif .conclusion == "CANCELLED" and any($all[]; .name == $c.name and .workflowName == $c.workflowName and .conclusion != "CANCELLED" and (.startedAt // "") > ($c.startedAt // "")) then empty
   else
     (if .status != "COMPLETED" then "running"
-     elif (.conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "green"
+     elif .conclusion == "SUCCESS" then "green"
+     elif (.conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "skipped"
      else "red" end) + " " + .name
-  end')"
+  end')" || decide deny "Could not read the checks of pull request $PR."
 REVIEW="$(printf '%s\n' "$CHECKS" | awk '$2 == "nic/review" {print $1}' | tail -1)"
 OTHER="$(printf '%s\n' "$CHECKS" | awk 'NF && $2 != "nic/review"')"
 names() { printf '%s\n' "$OTHER" | sed -n "s/^$1 //p" | paste -sd, - | sed 's/,/, /g'; }
@@ -105,12 +218,16 @@ case "$BASE" in
   main | master) decide ask "Merges $PR into $BASE, the release branch." ;;
 esac
 
-[ -n "$OTHER" ] || decide deny "No checks on $PR. Run the full suite and record it with record-status.sh tests."
-printf '%s' "$MERGES" | grep -qE '[[:space:]](--squash|-[a-z]*s[a-z]*)([[:space:]]|$)' || decide deny "Squash merge into $BASE: add --squash."
+# A green deploy preview says nothing about the tests.
+printf '%s\n' "$OTHER" | sed -n 's/^green //p' |
+  grep -iE '(^|[^a-z])(ci|tests?|units?|e2e|gate|checks?|verify|quality)([^a-z]|$)' >/dev/null ||
+  decide deny "No test check ran on $PR. Run the full suite and record it with record-status.sh tests."
+[ "$SQUASH" = 1 ] || decide deny "Squash merge into $BASE: add --squash."
 
-case "$BASE" in
-  dev | develop | *-dev)
-    [ "$REVIEW" = green ] || decide deny "No passed review on the latest commit of $PR. Review it, fix the findings, then record it with record-status.sh review." ;;
-  *) [ "$REVIEW" != red ] || decide deny "The review of $PR has open findings." ;;
-esac
+if shared "$BASE"; then
+  [ "$REVIEW" = green ] || decide deny "No passed review on the latest commit of $PR. Review it, fix the findings, then record it with record-status.sh review."
+else
+  [ "$REVIEW" != red ] || decide deny "The review of $PR has open findings."
+fi
+[ -z "$ASK" ] || decide ask "$ASK"
 exit 0

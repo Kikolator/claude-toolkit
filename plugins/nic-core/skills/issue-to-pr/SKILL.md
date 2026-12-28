@@ -70,7 +70,7 @@ If the request says "plan only", stop here.
 
 ## 4. Build the milestones
 
-Work in a worktree or branch from the latest development branch, named the way the repo names them. For a parent PR, push the project branch and open the parent as a draft once it has its first child merged.
+Work on a branch from the latest development branch, named the way the repo names them. If you use a worktree, move the session into it (`EnterWorktree` in Claude Code): the test hook checks the folder the session is in, not one you only `cd` to. For a parent PR, push the project branch and open the parent as a draft once it has its first child merged.
 
 For each milestone in order, follow the `milestone` skill in unattended mode. The next one starts only when this one is green, with nothing skipped.
 
@@ -80,7 +80,7 @@ For each milestone in order, follow the `milestone` skill in unattended mode. Th
 
 A child PR that touches migrations, auth or payments gets its own review (step 5) before it merges.
 
-If CI doesn't run on child PRs, record the local full suite so the merge guard can see it:
+The merge guard wants at least one real test check, so a green deploy preview isn't enough. If CI doesn't run on child PRs, record the local full suite on the PR's latest commit:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/record-status.sh" tests success "unit 412, database 96, browser 50, 0 skipped"

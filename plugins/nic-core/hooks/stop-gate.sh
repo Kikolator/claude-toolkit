@@ -28,32 +28,51 @@ else exit 0; fi
 # Waiting for a subagent is a pause, not an end.
 [ "$(field '[.background_tasks[]? | select(.type == "subagent" or .type == "workflow")] | length')" = 0 ] || exit 0
 
-STATE="$(git rev-parse --git-path nic-core)"; mkdir -p "$STATE"
-TRIES="$STATE/tries"; GREEN="$STATE/green"
+STATE="$(git rev-parse --absolute-git-dir)/nic-core"; mkdir -p "$STATE"
+TRIES="$STATE/tries"; GREEN="$STATE/green"; GAVE_UP="$STATE/gave-up"
 
-if field '.last_assistant_message // ""' | grep -qE '^[*[:space:]]*NEEDS YOU:'; then rm -f "$TRIES"; exit 0; fi
+# Names the files as they are now, so committing them changes nothing.
+code_state() (
+  index="$STATE/index.$$"; trap 'rm -f "$index"' EXIT
+  # Read from HEAD, not copied: a copied index misses edits made in the same second.
+  export GIT_INDEX_FILE="$index"
+  git read-tree HEAD 2>/dev/null
+  git add -A >/dev/null 2>&1 && git write-tree 2>/dev/null
+)
+is_state() { [ -s "$1" ] && [ "$(cat "$1")" = "$(code_state)" ]; }
+# Red, but the user knows: stay quiet until the code changes.
+give_up() { rm -f "$TRIES"; code_state >"$GAVE_UP"; }
+
+if field '.last_assistant_message // ""' | grep -E '^[[:space:]#>*_-]*NEEDS YOU[*_]*:' >/dev/null; then give_up; exit 0; fi
 
 # Nothing to test: a clean tree on a commit that a shared branch already has.
-BASE=""
-for b in origin/HEAD origin/dev origin/main origin/master; do
+# Otherwise the base is the shared branch with the fewest commits in between.
+BASE=""; NEAREST=""
+for b in origin/dev origin/HEAD origin/main origin/master; do
   git rev-parse -q --verify "$b^{commit}" >/dev/null || continue
-  [ -n "$BASE" ] || BASE="$b"
   if [ -z "$(git status --porcelain)" ] && git merge-base --is-ancestor HEAD "$b"; then exit 0; fi
+  ahead="$(git rev-list --count "$b..HEAD")"
+  if [ -z "$BASE" ] || [ "$ahead" -lt "$NEAREST" ]; then BASE="$b"; NEAREST="$ahead"; fi
 done
+is_state "$GREEN" && exit 0
+is_state "$GAVE_UP" && exit 0
 
-code_state() { { git rev-parse HEAD; git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 shasum; } 2>/dev/null | shasum | cut -d' ' -f1; }
-[ "$(cat "$GREEN" 2>/dev/null)" = "$(code_state)" ] && exit 0
-
-# Tests that this work adds as skipped or focused.
-SKIP='(^|[^A-Za-z0-9_])((describe|suite|it|test|bench)(\.[a-z]+)*\.(skip|only|todo|skipIf|runIf|fixme)|xit|xtest|xdescribe|fit|fdescribe)([^A-Za-z0-9_]|$)|@pytest\.mark\.(skip|xfail)|@unittest\.skip'
-TESTFILE='(\.(test|spec)\.[cm]?[jt]sx?|(^|/)test_[^/]*\.py|_test\.py)$'
+# Tests that this work adds as skipped or focused. Counted per file as lines
+# added minus lines removed, so a moved or reindented skip isn't new.
+export SKIP='^([^'"'"'"`#/]*[^A-Za-z0-9_.$'"'"'"`#/])?(((describe|suite|it|test|bench)(\.[a-z]+|\([^()]*\))*\.(skip|only|todo|skipIf|runIf|fixme))|xit|xtest|xdescribe|fit|fdescribe)[[:space:]]*[(.`<]|^[[:space:]]*@pytest\.mark\.(skip|xfail)|^[[:space:]]*@unittest\.skip|^[^'"'"'"#]*pytest\.skip\('
+export TESTFILE='(\.(test|spec|e2e|cy)\.[cm]?[jt]sx?|(^|/)(__tests__|tests?|e2e)/.*\.([cm]?[jt]sx?|py)|(^|/)test_[^/]*\.py|_test\.py)$'
 FROM="$( [ -n "$BASE" ] && git merge-base HEAD "$BASE" 2>/dev/null || git rev-parse HEAD)"
 SKIPPED="$( {
-  git diff --name-only --diff-filter=d "$FROM" | grep -E "$TESTFILE" | while IFS= read -r f; do
-    git diff -U0 "$FROM" -- "$f" | grep -E '^\+[^+]' | grep -qE "$SKIP" && echo "$f"
-  done
-  git ls-files -o --exclude-standard | grep -E "$TESTFILE" | while IFS= read -r f; do
-    grep -qE "$SKIP" "$f" && echo "$f"
+  git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$FROM" | awk '
+    /^diff --git / { file = ""; header = 1; next }
+    header && /^\+\+\+ / { file = substr($0, 7); sub(/\t$/, "", file); next }
+    /^@@ / { header = 0; next }
+    header || file == "" || file !~ ENVIRON["TESTFILE"] { next }
+    /^\+/ && substr($0, 2) ~ ENVIRON["SKIP"] { n[file]++ }
+    /^-/ && substr($0, 2) ~ ENVIRON["SKIP"] { n[file]-- }
+    END { for (f in n) if (n[f] > 0) print f }'
+  git -c core.quotePath=false ls-files -o --exclude-standard | grep -E "$TESTFILE" | while IFS= read -r f; do
+    grep -E "$SKIP" "$f" >/dev/null && echo "$f"
   done
 } | sort -u)"
 
@@ -62,7 +81,7 @@ if [ -n "$SKIPPED" ]; then
 $SKIPPED"
 elif OUT="$($GATE 2>&1 </dev/null)"; then
   # Taken after the run, because a gate may write generated files.
-  code_state >"$GREEN"; rm -f "$TRIES"; exit 0
+  code_state >"$GREEN"; rm -f "$TRIES" "$GAVE_UP"; exit 0
 else
   WHY="\`$GATE\` fails:
 $(printf '%s' "$OUT" | tail -n 60)"
@@ -70,7 +89,7 @@ fi
 
 n=$(($(cat "$TRIES" 2>/dev/null || echo 0) + 1))
 if [ "$n" -gt "$MAX" ]; then
-  rm -f "$TRIES"
+  give_up
   jq -n --arg m "Tests are still red after $MAX attempts, so Claude stopped. $(printf '%s' "$WHY" | tail -n 15)" '{systemMessage:$m}'
   exit 0
 fi

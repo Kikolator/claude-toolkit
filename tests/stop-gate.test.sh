@@ -62,6 +62,69 @@ check "skip removed"                0 "$(stop)"
 echo "describe.only('x', () => {})" >x.spec.ts
 check "focused test"                2 "$(stop)"
 
+repo quiet
+echo 'exit 1' >gate.sh
+for i in 1 2 3 4; do stop >/dev/null; done
+check "gave up: stays quiet"        0 "$(stop)"; check "gave up: gate not run again" 4 "$(runs)"
+echo z >>app.ts
+check "new change: blocks again"    2 "$(stop)"
+
+for m in 'NEEDS YOU: x' '**NEEDS YOU:** x' '**NEEDS YOU**: x' '## NEEDS YOU: x' '- NEEDS YOU: x'; do
+  repo "ask$((++k))"; echo 'exit 1' >gate.sh
+  check "asks: $m"                  0 "$(stop "$m")"; check "then quiet: $m" 0 "$(stop)"
+done
+
+repo commit
+echo b >>app.ts; stop >/dev/null; git add -A; git commit -qm b
+check "committing green work"       0 "$(stop)"; check "gate not rerun after commit" 1 "$(runs)"
+check "leaves the index alone"      "" "$(git status --porcelain)"
+
+repo big
+{ echo "it.skip('x', () => {})"; for i in $(seq 1 5000); do echo "it('case number $i works', () => {})"; done; } >big.test.ts
+check "skip in a big new file"      2 "$(stop)"
+git add -A; git commit -qm big
+check "skip in a big committed file" 2 "$(stop)"
+
+repo words
+cat >fit.test.ts <<'EOF'
+it('makes the images fit the box', () => {
+  expect(css).toBe('object-fit: cover')
+  draw({ fit: 'cover' }); model.fit(x)
+  // never use it.skip(here)
+})
+EOF
+check "the word fit"                0 "$(stop)"
+
+n=0
+while IFS='|' read -r file line; do
+  repo "form$((++n))"; mkdir -p "$(dirname "$file")"; printf '%s\n' "$line" >"$file"
+  check "skip form: $file $line"    2 "$(stop)"
+done <<'EOF'
+a.test.ts|  fit('x', () => {})
+a.test.ts|  xit('x', () => {})
+a.test.ts|test.describe.only('x', () => {})
+a.test.ts|it.each([1]).skip('x', () => {})
+a.test.ts|it.skip.each([1])('x', () => {})
+a.test.ts|if (ci) it.skip('x', () => {})
+__tests__/a.ts|it.skip('x', () => {})
+login.e2e.ts|test.skip('x', () => {})
+tests/a.py|    pytest.skip("later")
+test_a.py|@pytest.mark.skip(reason="later")
+EOF
+
+repo old
+body() { for i in 1 2 3 4 5 6 7 8; do echo "it('case $i', () => { expect($i).toBe($i) })"; done; }
+{ body; echo "it.skip('old', () => {})"; } >old.test.ts; git checkout -q dev; git add -A; git commit -qm old; git push -q origin dev
+git push -q origin dev~1:refs/heads/main; git remote set-head origin main
+git checkout -q -B feat/y dev; echo n >>app.ts
+check "skip already on dev"         0 "$(stop)"
+git mv old.test.ts new.test.ts
+check "renamed file with a skip"    0 "$(stop)"
+{ body; echo "  it.skip('old', () => {})"; } >new.test.ts
+check "reindented skip"             0 "$(stop)"
+echo "it.skip('two', () => {})" >>new.test.ts
+check "one more skip"               2 "$(stop)"
+
 repo subdir
 mkdir -p src; echo 'exit 1' >gate.sh; cd src || exit 1
 check "from a subfolder"            2 "$(stop)"
