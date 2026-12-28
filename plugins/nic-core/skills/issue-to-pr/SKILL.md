@@ -52,6 +52,8 @@ Choose the PR structure:
 - **One PR:** up to three milestones that make sense to review together.
 - **Parent and children:** more than three, or work that spans web, mobile and database. The parent PR goes from `project/<issue>-<slug>` to the development branch. Each milestone is a child PR into the project branch. If the work touches migrations, auth or payments and their tests can only run in CI, use one PR, because CI usually doesn't run on child PRs.
 
+**Migrations: one issue at a time per staging database.** Worktrees separate files, not the database. If a milestone needs a migration, first look for another one that isn't merged yet: in the open PRs (`gh pr list --json number,title,files --limit 100`) and in the other worktrees (`git worktree list`, then `git log --name-only origin/<development branch>..<branch>` for each). If there is one, plan this issue but don't push a migration to staging until that one has merged. Say in step 3 what it waits for.
+
 ## 3. Confirm once
 
 Run `"${CLAUDE_PLUGIN_ROOT}/scripts/identity.sh"` and show the user, in one message:
