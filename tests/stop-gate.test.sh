@@ -85,12 +85,26 @@ check "skip in a big new file"      2 "$(stop)"
 git add -A; git commit -qm big
 check "skip in a big committed file" 2 "$(stop)"
 
+repo latin
+printf 'caf\351\n' >a_latin.txt; echo "it.skip('x', () => {})" >z.test.ts; git add -A
+check "skip after a non-UTF-8 file" 2 "$(LC_ALL=en_US.UTF-8 stop)"
+
+repo nested
+git init -q sub/inner; echo b >>app.ts; stop >/dev/null
+check "nested empty repo: green"    0 "$(stop)"; check "nested empty repo: ran once" 1 "$(runs)"
+echo 'exit 1' >gate.sh; for i in 1 2 3 4; do stop >/dev/null; done
+check "nested empty repo: quiet"    0 "$(stop)"
+
 repo words
 cat >fit.test.ts <<'EOF'
 it('makes the images fit the box', () => {
   expect(css).toBe('object-fit: cover')
   draw({ fit: 'cover' }); model.fit(x)
   // never use it.skip(here)
+  const box = fit(img, 10); if (fit < 3) return
+  /**
+   * it.skip('example')
+   */
 })
 EOF
 check "the word fit"                0 "$(stop)"
@@ -106,6 +120,9 @@ a.test.ts|test.describe.only('x', () => {})
 a.test.ts|it.each([1]).skip('x', () => {})
 a.test.ts|it.skip.each([1])('x', () => {})
 a.test.ts|if (ci) it.skip('x', () => {})
+a.test.ts|describe('a', () => { it.skip('b', () => {}) })
+a.test.ts|test('a', async ({ page }) => { test.skip(true) })
+a.test.ts|it('x', { skip: true }, () => {})
 __tests__/a.ts|it.skip('x', () => {})
 login.e2e.ts|test.skip('x', () => {})
 tests/a.py|    pytest.skip("later")

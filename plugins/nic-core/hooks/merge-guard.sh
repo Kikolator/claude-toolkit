@@ -83,6 +83,11 @@ git_command() {
       # `git checkout main file.txt` restores a file, it doesn't switch.
       if [ -n "$ref" ] && { [ $create = 1 ] || [ $count -le 1 ]; }; then
         case "$ref" in *'$'* | *'`'*) ref="?" ;; esac
+        # `git checkout app.ts` restores a file too, unless a branch has that name.
+        if [ $create = 0 ] && [ "$ref" != "?" ] && [ -n "$dir" ] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+          git -C "$dir" show-ref -q --verify "refs/heads/$ref" ||
+            git -C "$dir" show-ref -q --verify "refs/remotes/origin/$ref" || return
+        fi
         SWITCHED="$ref"; SWITCHED_DIR="$dir"
       fi
       return ;;
@@ -165,11 +170,22 @@ gh_command() {
   PR="$third"; REPO="$repo"; SQUASH=$squash; MERGE_DIR="$HERE_DIR"
 }
 
+BEFORE="" # for cd -
+OUTER=(); LEVEL=0 # folders to go back to when a subshell ends
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   IFS=$'\x1f' read -r -a w <<<"$line"
   case "${w[0]}" in
-    cd | pushd) HERE_DIR="$(folder "$HERE_DIR" "${w[1]:-$HOME}")" ;;
+    "(") OUTER[LEVEL]="$HERE_DIR"; LEVEL=$((LEVEL + 1)) ;;
+    ")") if [ $LEVEL -gt 0 ]; then LEVEL=$((LEVEL - 1)); HERE_DIR="${OUTER[LEVEL]}"; fi ;;
+    cd | pushd)
+      went="$HERE_DIR"
+      case "${w[1]:-$HOME}" in
+        -) HERE_DIR="$BEFORE" ;;
+        '$(git rev-parse --show-toplevel)') HERE_DIR="$([ -z "$HERE_DIR" ] || git -C "$HERE_DIR" rev-parse --show-toplevel 2>/dev/null)" ;;
+        *) HERE_DIR="$(folder "$HERE_DIR" "${w[1]:-$HOME}")" ;;
+      esac
+      BEFORE="$went" ;;
     popd) HERE_DIR="" ;;
     git) git_command "${w[@]}" ;;
     gh) gh_command "${w[@]}" ;;
@@ -218,10 +234,15 @@ case "$BASE" in
   main | master) decide ask "Merges $PR into $BASE, the release branch." ;;
 esac
 
-# A green deploy preview says nothing about the tests.
-printf '%s\n' "$OTHER" | sed -n 's/^green //p' |
-  grep -iE '(^|[^a-z])(ci|tests?|units?|e2e|gate|checks?|verify|quality)([^a-z]|$)' >/dev/null ||
-  decide deny "No test check ran on $PR. Run the full suite and record it with record-status.sh tests."
+# A green deploy preview says nothing about the tests. The job name decides, or
+# the workflow name when no job is named after tests.
+printf '%s' "$INFO" | jq -e '
+  def tests: test("(^|[^a-z])(ci|tests?|units?|e2e|gate|verify|quality|vitest|jest|pytest|playwright|cypress)([^a-z]|$)"; "i");
+  def green: .conclusion == "SUCCESS" or .state == "SUCCESS";
+  [.statusCheckRollup[]? | {name: (.name // .context // ""), workflow: (.workflowName // ""), green: green}] as $all
+  | any($all[]; .green and (.name | tests))
+    or ((any($all[]; .name | tests) | not) and any($all[]; .green and (.workflow | tests)))' >/dev/null ||
+  decide deny "No check named after tests passed on $PR. Run the full suite and record it with record-status.sh tests."
 [ "$SQUASH" = 1 ] || decide deny "Squash merge into $BASE: add --squash."
 
 if shared "$BASE"; then

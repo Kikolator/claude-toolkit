@@ -37,7 +37,10 @@ code_state() (
   # Read from HEAD, not copied: a copied index misses edits made in the same second.
   export GIT_INDEX_FILE="$index"
   git read-tree HEAD 2>/dev/null
-  git add -A >/dev/null 2>&1 && git write-tree 2>/dev/null
+  git add -A >/dev/null 2>&1 && git write-tree 2>/dev/null && exit
+  # git add refuses some trees, such as one with an empty repo inside.
+  unset GIT_INDEX_FILE
+  { git rev-parse HEAD; git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 shasum; } 2>/dev/null | shasum
 )
 is_state() { [ -s "$1" ] && [ "$(cat "$1")" = "$(code_state)" ]; }
 # Red, but the user knows: stay quiet until the code changes.
@@ -58,23 +61,38 @@ is_state "$GREEN" && exit 0
 is_state "$GAVE_UP" && exit 0
 
 # Tests that this work adds as skipped or focused. Counted per file as lines
-# added minus lines removed, so a moved or reindented skip isn't new.
-export SKIP='^([^'"'"'"`#/]*[^A-Za-z0-9_.$'"'"'"`#/])?(((describe|suite|it|test|bench)(\.[a-z]+|\([^()]*\))*\.(skip|only|todo|skipIf|runIf|fixme))|xit|xtest|xdescribe|fit|fdescribe)[[:space:]]*[(.`<]|^[[:space:]]*@pytest\.mark\.(skip|xfail)|^[[:space:]]*@unittest\.skip|^[^'"'"'"#]*pytest\.skip\('
-export TESTFILE='(\.(test|spec|e2e|cy)\.[cm]?[jt]sx?|(^|/)(__tests__|tests?|e2e)/.*\.([cm]?[jt]sx?|py)|(^|/)test_[^/]*\.py|_test\.py)$'
+# added minus lines removed, so a moved or reindented skip isn't new. Strings and
+# comments are taken out first. New files are fed in as if they were a diff.
+TESTFILE='(\.(test|spec|e2e|cy)\.[cm]?[jt]sx?|(^|/)(__tests__|tests?|e2e)/.*\.([cm]?[jt]sx?|py)|(^|/)test_[^/]*\.py|_test\.py)$'
 FROM="$( [ -n "$BASE" ] && git merge-base HEAD "$BASE" 2>/dev/null || git rev-parse HEAD)"
-SKIPPED="$( {
-  git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$FROM" | awk '
+SKIPPED="$(
+  export LC_ALL=C TESTFILE
+  {
+    git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$FROM"
+    git -c core.quotePath=false ls-files -o --exclude-standard | grep -E "$TESTFILE" | while IFS= read -r f; do
+      printf 'diff --git \n+++ b/%s\n@@ \n' "$f"; sed 's/^/+/' "$f"; echo
+    done
+  } | awk '
+    function skips(line) {
+      line = " " substr(line, 2)
+      gsub(/\\./, "", line)
+      gsub(/"[^"]*"|\047[^\047]*\047|`[^`]*`/, "S", line)
+      if (line ~ /^[ \t]*(\*|\/\*)/) return 0
+      sub(/\/\/.*/, "", line)
+      if (file ~ /\.py$/) sub(/#.*/, "", line)
+      return line ~ /[^A-Za-z0-9_.$](describe|suite|it|test|bench)(\.[a-z]+|\([^()]*\))*\.(skip|only|todo|skipIf|runIf|fixme)[ \t]*[(.<S]/ ||
+        line ~ /[^A-Za-z0-9_.$](xit|xtest|xdescribe|fit|fdescribe)(\.[a-z]+)*[ \t]*\([ \t]*S/ ||
+        line ~ /[^A-Za-z0-9_.$](describe|suite|it|test)\([ \t]*S,[ \t]*\{[^}]*(skip|only|todo):[ \t]*(true|S)/ ||
+        line ~ /@pytest\.mark\.(skip|xfail)|@unittest\.skip|[^A-Za-z0-9_.]pytest\.skip\(/
+    }
     /^diff --git / { file = ""; header = 1; next }
     header && /^\+\+\+ / { file = substr($0, 7); sub(/\t$/, "", file); next }
     /^@@ / { header = 0; next }
     header || file == "" || file !~ ENVIRON["TESTFILE"] { next }
-    /^\+/ && substr($0, 2) ~ ENVIRON["SKIP"] { n[file]++ }
-    /^-/ && substr($0, 2) ~ ENVIRON["SKIP"] { n[file]-- }
-    END { for (f in n) if (n[f] > 0) print f }'
-  git -c core.quotePath=false ls-files -o --exclude-standard | grep -E "$TESTFILE" | while IFS= read -r f; do
-    grep -E "$SKIP" "$f" >/dev/null && echo "$f"
-  done
-} | sort -u)"
+    /^\+/ && skips($0) { n[file]++ }
+    /^-/ && skips($0) { n[file]-- }
+    END { for (f in n) if (n[f] > 0) print f }' | sort
+)"
 
 if [ -n "$SKIPPED" ]; then
   WHY="These files add skipped or focused tests:

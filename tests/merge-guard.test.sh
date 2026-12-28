@@ -95,7 +95,19 @@ GH_TOKEN="$(gh auth token)" gh pr merge 5 --merge
 gh pr merge --merge 5
 echo "$(gh pr merge 5 --merge)"
 (gh pr merge 5 --merge) 2>&1 | tail -3
+nice -n 10 git push origin main
+env -u X git push origin main
+sudo -u nic git push origin main
+timeout -k 5 60 git push origin main
+git commit -m $'it\'s done' && git push origin main && echo 'x'
+echo "$( (pwd); git push origin main)"
+x="$(case $a in b) git push origin main;; esac)"
 EOF
+check "number from xargs"        deny  "$(guard 'echo 5 | xargs -n 1 gh pr merge --merge')"
+check "placeholder from xargs"   deny  "$(guard 'echo 5 | xargs -I {} gh pr merge {} --merge')"
+check "comment ending in \\"     ask   "$(guard $'# release \\\ngit push origin main')"
+check "arithmetic shift"         ask   "$(guard $'if (( 1 << n )); then echo; fi\ngit push origin main')"
+check "heredoc piped to bash"    ask   "$(guard $'cat <<EOF | bash\ngit push origin main\nEOF')"
 check "continued words"          ask   "$(guard $'gh pr \\\n merge 5 --merge')"
 check "heredoc fed to bash"      ask   "$(guard $'bash <<EOF\ngh pr merge 5 --merge\nEOF')"
 
@@ -135,6 +147,16 @@ pr dev "$OLD" "$NEW" "$REVIEW";  check "superseded run"      allow "$(guard 'gh 
 pr dev "$OLD" "$REVIEW";         check "cancelled run"       deny  "$(guard 'gh pr merge 5 --squash')"
 pr mobile-dev "$OK";             check "other dev branch"    deny  "$(guard 'gh pr merge 5 --squash')"
 
+named() { printf '{"__typename":"CheckRun","name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"SUCCESS"}' "$1" "${2:-}"; }
+for n in 'GitGuardian Security Checks' 'Vercel Deployment Checks' 'Semantic PR check'; do
+  pr dev "$(named "$n")" "$REVIEW"; check "not a test: $n"   deny  "$(guard 'gh pr merge 5 --squash')"
+done
+for n in Vitest Playwright 'Test (unit)' ci; do
+  pr dev "$(named "$n")" "$REVIEW"; check "a test: $n"       allow "$(guard 'gh pr merge 5 --squash')"
+done
+pr dev "$(named build CI)" "$REVIEW"; check "job in a CI workflow" allow "$(guard 'gh pr merge 5 --squash')"
+pr dev "$(named Lint CI)" "$SKIPPED" "$REVIEW"; check "lint ran, test skipped" deny "$(guard 'gh pr merge 5 --squash')"
+
 # Pushes, from a repo on dev and from elsewhere
 git -C "$TMP/repo" checkout -q -b dev
 while IFS= read -r c; do check "on dev: $c" ask "$(guard "$c" "$TMP/repo")"; done <<'EOF'
@@ -145,10 +167,19 @@ git push origin HEAD
 git push -u origin HEAD
 git push origin "$(git branch --show-current)"
 git push --force-with-lease
+git checkout . && git push
+git checkout app.ts; git push
+(cd /tmp && ls); git push
+x=$(cd /tmp && pwd); git push
 EOF
 check "new branch, then push"    allow "$(guard 'git switch -c feat/y && git push' "$TMP/repo")"
 check "push only tags"           allow "$(guard 'git push --tags' "$TMP/repo")"
 check "dry run"                  allow "$(guard 'git push --dry-run origin main' "$TMP/repo")"
+git -C "$TMP/repo" checkout -q -b feat/z; mkdir -p "$TMP/repo/sub"
+check "cd to the top, push"      allow "$(guard 'cd "$(git rev-parse --show-toplevel)" && git push' "$TMP/repo/sub")"
+check "cd there and back, push"  allow "$(guard 'cd sub && ls; cd - >/dev/null; git push' "$TMP/repo")"
+git -C "$TMP/repo" checkout -q -b dev
+check "same, on dev"             ask   "$(guard 'cd sub && ls; cd - >/dev/null; git push' "$TMP/repo")"
 check "cd, then push"            ask   "$(guard 'cd repo && git push')"
 check "git -C push"              ask   "$(guard "git -C $TMP/repo push")"
 check "checkout main, push"      ask   "$(guard 'git checkout main && git merge dev && git push')"
