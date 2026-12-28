@@ -4,7 +4,9 @@
 # are joined, heredoc bodies and comments are left out. Commands inside $(...),
 # backticks, loops, `bash -c "..."` and heredocs fed to a shell are printed too.
 # A subshell is wrapped in a line "(" and a line ")", because a cd in it ends there.
-# Wrappers such as time, env and timeout are stripped. It reads, it never runs.
+# Wrappers such as time, env and timeout are stripped. Variables set for the rest
+# of the line are printed as a line "=" followed by the NAME=value words.
+# It reads, it never runs.
 use strict;
 use warnings;
 
@@ -162,8 +164,20 @@ sub strip {
   return @w;
 }
 
+# `S=/tmp` and `export S=/tmp` last. In `S=/tmp ls` it is only set for ls.
+sub assignments {
+  my @w = @_;
+  shift @w while @w && $w[0] =~ /^(?:if|then|else|elif|do|while|until|!|\{)$/;
+  if (@w && $w[0] =~ /^(?:export|local|declare|typeset|readonly)$/) { shift @w; @w = grep { !/^-/ } @w; }
+  elsif (grep { !/^[A-Za-z_]\w*\+?=/ } @w) { return; }
+  @w = grep { /=/ } @w;
+  s/[\n\x1f]/ /g for @w;
+  print join($SEP, '=', @w), "\n" if @w;
+}
+
 sub emit {
   my ($words, $depth) = @_;
+  assignments(@$words);
   my @w = strip(@$words);
   return unless @w;
   if ($w[0] eq 'eval') { parse(join(' ', @w[1 .. $#w]), $depth + 1); return; }

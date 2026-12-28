@@ -46,6 +46,35 @@ folder() { # folder <base> <path> -> absolute path, or nothing when unknown
   case "$2" in /*) ;; *) [ -n "$1" ] || return 0; set -- "$1" "$1/$2" ;; esac
   (cd "$2" 2>/dev/null && pwd)
 }
+# Variables set earlier in the command. Only one plain value counts as known: a
+# second value, one set in a subshell, or one read from elsewhere does not.
+VARS=$'\n'"HOME=$HOME"$'\n'
+forget() { VARS="${VARS}$1=?"$'\n'; }
+value_of() { # value_of <name> -> its value, or fails when unknown
+  local all; all="$(printf '%s' "$VARS" | grep -E "^($1|\*)=")"
+  [ -n "$all" ] && [ "$all" != "$1=?" ] && [ "$(printf '%s\n' "$all" | wc -l)" -eq 1 ] && printf '%s' "${all#*=}"
+}
+filled_in() { # filled_in <text> -> the text with its variables filled in, or nothing
+  local text="$1" name value
+  while [[ "$text" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*) ]]; do
+    name="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    value="$(value_of "$name")" || return 0
+    text="${text%%"${BASH_REMATCH[0]}"*}$value${text#*"${BASH_REMATCH[0]}"}"
+  done
+  case "$text" in *'$'* | *'`'*) return 0 ;; esac
+  printf '%s' "$text"
+}
+remember() { # remember <NAME=value>...
+  local pair value
+  shift
+  for pair in "$@"; do
+    case "$pair" in *+=*) forget "${pair%%+=*}"; continue ;; esac
+    value="$(filled_in "${pair#*=}")"
+    if [ $LEVEL -gt 0 ] || [ -z "$value" ]; then forget "${pair%%=*}"
+    else VARS="${VARS}${pair%%=*}=$value"$'\n'; fi
+  done
+}
+
 shared() { case "$1" in main | master | dev | develop) return 0 ;; */*) return 1 ;; *-dev) return 0 ;; esac; return 1; }
 
 current_branch() { # current_branch <folder>
@@ -55,11 +84,11 @@ current_branch() { # current_branch <folder>
 }
 
 git_command() {
-  local dir="$HERE_DIR" sub="" ref branch named=0 tags=0 create=0 remote="" count=0
+  local dir="$HERE_DIR" to sub="" ref branch named=0 tags=0 create=0 remote="" count=0
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      -C) dir="$(folder "$dir" "${2:-}")"; shift ;;
+      -C) to="$(filled_in "${2:-}")"; [ -z "$to" ] && dir="" || dir="$(folder "$dir" "$to")"; shift ;;
       -c | --git-dir | --work-tree | --namespace) shift ;;
       -*) ;;
       *) sub="$1"; shift; break ;;
@@ -183,10 +212,16 @@ while IFS= read -r line; do
       case "${w[1]:-$HOME}" in
         -) HERE_DIR="$BEFORE" ;;
         '$(git rev-parse --show-toplevel)') HERE_DIR="$([ -z "$HERE_DIR" ] || git -C "$HERE_DIR" rev-parse --show-toplevel 2>/dev/null)" ;;
-        *) HERE_DIR="$(folder "$HERE_DIR" "${w[1]:-$HOME}")" ;;
+        *)
+          to="$(filled_in "${w[1]:-$HOME}")"
+          if [ -n "$to" ]; then HERE_DIR="$(folder "$HERE_DIR" "$to")"; else HERE_DIR=""; fi ;;
       esac
       BEFORE="$went" ;;
     popd) HERE_DIR="" ;;
+    =) remember "${w[@]}" ;;
+    for | select | read | unset | mapfile | readarray | getopts | printf)
+      for name in "${w[@]:1}"; do [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && forget "$name"; done ;;
+    . | source) forget "*" ;;
     git) git_command "${w[@]}" ;;
     gh) gh_command "${w[@]}" ;;
   esac
