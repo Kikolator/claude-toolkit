@@ -45,7 +45,7 @@ Never build on `main` or `dev`. When `issue-to-pr` has set up a branch, use it. 
 
 - Write the smallest change that turns the tests green, then run the full suite. Repeat until all of it passes.
 - Take the commands from the project's rules or package scripts (for example `gate` and `test:all`). If there are none, run lint, the type check and the unit tests one by one.
-- A skipped test counts as a failure. The only exception is a child PR whose database or browser tests can only run in CI: `issue-to-pr` says when that is allowed. So does an older test that this work breaks.
+- A skipped test counts as a failure. So does an older test that this work breaks. The only exception is a child PR whose database or browser tests can only run in CI: `issue-to-pr` says when that is allowed.
 - Change the database only through migrations and generated types. Run database and browser tests against local or staging services, never production.
 - Look up library docs through an MCP server or the web before using an API you aren't sure of. Ask before adding a dependency when attended. When unattended, add one only if the milestone clearly needs it, use the latest stable version, and say so.
 - Stay inside the milestone. Note other problems in the report.

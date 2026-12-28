@@ -47,25 +47,6 @@ folder() { # folder <base> <path> -> absolute path, or nothing when unknown
   case "$2" in /*) ;; *) [ -n "$1" ] || return 0; set -- "$1" "$1/$2" ;; esac
   (cd "$2" 2>/dev/null && pwd)
 }
-
-# The variables shell-commands.pl is certain about. A child shell may not have
-# them, and eval or a sourced file can change them.
-VARS=""
-case "$WORDS" in =*) VARS="$(printf '%s\n' "$WORDS" | sed -n '1s/^=.//p' | tr '\037' '\n')" ;; esac
-! printf '%s\n' "$WORDS" | tr '\037' ' ' | grep -qE '^(eval|source|\.)( |$)' || VARS=""
-
-filled_in() { # filled_in <text> -> the text with its variables filled in, or nothing
-  local text="$1" pair
-  if [ $LEVEL = 0 ]; then
-    while IFS= read -r pair; do
-      [ -n "$pair" ] || continue
-      text="$(printf '%s' "$text" | NAME="${pair%%=*}" VALUE="${pair#*=}" perl -pe 's/\$(?:\{$ENV{NAME}\}|$ENV{NAME}\b)/$ENV{VALUE}/g')"
-    done <<<"$VARS"
-  fi
-  case "$text" in *'$'* | *'`'*) return 0 ;; esac
-  printf '%s' "$text"
-}
-
 shared() { case "$1" in main | master | dev | develop) return 0 ;; */*) return 1 ;; *-dev) return 0 ;; esac; return 1; }
 
 # The top folder of the repo that a folder is in.
@@ -78,11 +59,11 @@ current_branch() { # current_branch <folder>
 }
 
 git_command() {
-  local dir="$HERE_DIR" to sub="" ref branch named=0 tags=0 create=0 remote="" count=0
+  local dir="$HERE_DIR" sub="" ref branch named=0 tags=0 create=0 remote="" count=0
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      -C) to="$(filled_in "${2:-}")"; [ -z "$to" ] && dir="" || dir="$(folder "$dir" "$to")"; shift ;;
+      -C) dir="$(folder "$dir" "${2:-}")"; shift ;;
       -c | --git-dir | --work-tree | --namespace) shift ;;
       -*) ;;
       *) sub="$1"; shift; break ;;
@@ -134,13 +115,13 @@ git_command() {
           HEAD | @ | '$(git branch --show-current)' | '$(git rev-parse --abbrev-ref HEAD)') ref="$branch" ;;
           *'$'* | *'`'*) ref="?" ;;
         esac
-        [ "$ref" != "?" ] || decide deny "Write the branch name out in the push, so it is clear where it goes."
+        [ "$ref" != "?" ] || decide deny "Write the branch name out instead of a variable: git push origin <branch>."
         ! shared "$ref" || ask "This pushes straight to $ref instead of going through a pull request." ;;
     esac
     shift
   done
   [ $named = 0 ] && [ $tags = 0 ] || return
-  [ "$branch" != "?" ] || decide deny "Name the remote and the branch in the push, so it is clear where it goes."
+  [ "$branch" != "?" ] || decide deny "The folder this push runs in is not clear, so neither is the branch. Write it out: git push origin <branch>."
   ! shared "$branch" || ask "The current branch is $branch, so this push skips the pull request."
 }
 
@@ -206,9 +187,7 @@ while IFS= read -r line; do
       case "${w[1]:-$HOME}" in
         -) HERE_DIR="$BEFORE" ;;
         '$(git rev-parse --show-toplevel)') HERE_DIR="$([ -z "$HERE_DIR" ] || git -C "$HERE_DIR" rev-parse --show-toplevel 2>/dev/null)" ;;
-        *)
-          to="$(filled_in "${w[1]:-$HOME}")"
-          if [ -n "$to" ]; then HERE_DIR="$(folder "$HERE_DIR" "$to")"; else HERE_DIR=""; fi ;;
+        *) HERE_DIR="$(folder "$HERE_DIR" "${w[1]:-$HOME}")" ;;
       esac
       BEFORE="$went" ;;
     popd) HERE_DIR="" ;;

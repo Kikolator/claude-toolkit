@@ -74,7 +74,7 @@ Work on a branch from the latest development branch, named the way the repo name
 
 For each milestone in order, follow the `milestone` skill in unattended mode. The next one starts only when this one is green, with nothing skipped.
 
-**One PR:** the milestones are commits on the same branch. After the first, push and open a draft PR.
+**One PR:** the milestones are commits on the same branch. After the first, push and open a draft PR. Always name the branch in a push (`git push origin <branch>`), because the merge guard refuses one it can't place.
 
 **Parent and children:** one child branch per milestone, started from the updated project branch after the previous child has merged. Squash merge each child into the project branch when its checks are green. Never rebase a pushed branch.
 
