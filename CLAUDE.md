@@ -12,6 +12,8 @@ It is not an npm package and has no build step.
 plugins/<plugin>/.claude-plugin/plugin.json
 plugins/<plugin>/skills/<name>/SKILL.md    # skills (subdir with SKILL.md)
 plugins/<plugin>/agents/<name>.md          # subagents (flat .md files)
+plugins/<plugin>/hooks/hooks.json          # hooks, active wherever the plugin is enabled
+tests/                                     # hook tests (not shipped)
 templates/                                 # CLAUDE.md starters (copied by hand, not shipped)
 ```
 
@@ -92,6 +94,12 @@ the always-on token cost each one adds to every session. Watch that number; a bl
 `description` is paid for in every session whether the skill fires or not.
 
 Skills with an `evals/` suite can be scored with `claude plugin eval <plugin>`.
+
+Hooks and scripts have tests that use a fake `gh` and throwaway repos. Write the failing test first:
+
+```bash
+tests/run.sh
+```
 
 ## Releasing
 

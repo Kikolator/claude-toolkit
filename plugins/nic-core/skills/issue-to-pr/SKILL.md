@@ -1,284 +1,167 @@
 ---
 name: issue-to-pr
 description: >-
-  Take a GitHub issue all the way from "here's the issue" to a reviewed,
-  updated pull request, autonomously: spin up a worktree, plan and implement the
-  fix, open the PR, get a fresh independent agent to review the diff, act on the
-  findings, work the PR's test plan locally or on staging while ticking off the
-  checklist, and notify the user at the terminal when it needs them. Use this
-  whenever the user points at a GitHub issue and wants it handled,
-  fixed, implemented, or shipped: "take issue #42", "fix #17 and open a PR",
-  "work through these issues", "implement the top item from the release plan",
-  "handle this bug end to end", "close out #58". Also trigger when they hand over
-  an issue URL with little or no instruction, or when they ask for a PR for work
-  that has an issue behind it, even if they never say the words "worktree" or
-  "review". This is the execution layer above worktree-setup (which only creates
-  the branch) and downstream of issue-release-planner (which decides the order).
+  Take a GitHub issue from "here's the issue" to a reviewed squash merge on the
+  development branch: confirm the accounts, split the issue into milestones,
+  build each one tests first, get an independent review, fix the findings and
+  merge. Use whenever the user points at a GitHub issue and wants it planned,
+  fixed, built or shipped: "take issue #42", "fix #17", "work through these
+  issues", "split #58 into milestones", "handle this bug end to end", "close out
+  #58", or a bare issue URL. For one milestone on its own, use milestone. For
+  choosing which issue comes next, use issue-release-planner.
+argument-hint: "[issue number or URL] [plan only]"
 ---
 
 # Issue to PR
 
-One issue in, one reviewed PR out. The agent runs the whole loop without asking
-permission at each step: worktree, plan, implement, PR, independent review, fix,
-test plan, notify.
+Request: $ARGUMENTS
 
-Autonomy is the point, so the value lives in two places: doing the boring parts
-correctly every time (conventional branch and commit names, `Closes #N`, green
-checks and an honestly-ticked test plan before the user is pinged), and knowing
-exactly when to stop and ring the bell instead of guessing. An agent that quietly
-invents requirements costs more than one that pauses.
+One issue in, one squash merge on the development branch out. The user confirms once at the start, and after that only comes in when something is really off.
 
-## Prerequisites
+Commands, branches and conventions come from the repo's `AGENTS.md` or `CLAUDE.md`. Where they disagree with this skill, they win, except for the rules at the end.
 
-- `gh` authenticated (`gh auth status`) with push rights on the repo.
-- Run from inside the target repo's working tree.
-- The `worktree-setup` skill for stage 1. If it is unavailable, fall back to
-  creating the worktree manually with the same branch conventions.
-- A subagent / Task capability for stage 4. If there is none, see "No subagent
-  available" under stage 4.
+**Words used here.** The *development branch* is `dev` where it exists, otherwise the default branch. The *release branch* is `main`. The *gate* is the project's fast check, the *full suite* adds database and browser tests.
 
-## Autonomy contract
+**State lives in GitHub**, not in the conversation: milestones in the issue, progress in its checkboxes, evidence as commit statuses on the PR. Any session or tool can pick the work up from there.
 
-Do without asking: create the worktree, plan, write code, run tests and lint,
-commit, push, open the PR, request the review, apply review findings, push
-follow-ups, run the PR's test plan locally or against staging, edit the PR
-description to update the checklist, comment on the PR.
-
-Never do without asking: merge the PR, close the issue by hand, force-push a
-branch anyone else has touched, rewrite `dev`/`main`, delete branches or
-worktrees, change CI config or repo settings, commit anything that looks like a
-credential, or `gh pr merge --auto`.
-
-Stop and notify (do not improvise) when:
-
-- the issue is ambiguous enough that two reasonable implementations differ in
-  observable behaviour,
-- the fix demands a schema migration, a dependency upgrade, or an API contract
-  change that the issue never mentioned,
-- tests were already failing on the base branch before any edits,
-- three attempts at a failing test or build have not produced green,
-- the change would touch secrets, auth, billing, or anything with a blast radius
-  beyond the issue's stated scope.
-
-Stopping is a success state, not a failure. Ring the bell (stage 6), say what is
-blocked and what the options are, and leave the branch in a clean, committed
-state so the user can pick it up.
-
-## Workflow
-
-### 1. Resolve the issue and open a worktree
-
-Pull the real issue, never work from the user's paraphrase alone:
+## 1. Read the issue
 
 ```bash
-gh issue view <number> --json number,title,body,labels,milestone,assignees,comments
+gh issue view <number> --json number,title,body,labels,comments,state
 ```
 
-Read the comments. Requirements drift into them constantly, and the last comment
-frequently contradicts the original body. If the user named a release plan item
-instead of a number, resolve it to an issue first.
+Read the comments too: the newest one from the author wins over the body. If the issue already has a `## Milestones` section, this is a resumed run: check what is merged and continue at the first open milestone.
 
-Then hand off to `worktree-setup` with that scope. It derives `<type>/<issue>-<slug>`,
-forks from the freshest origin base, and copies `.env*` files across. Honour what
-it reports back: if the freshness line says `STALE` or `UNKNOWN`, sync before
-writing code rather than building on old state. Everything after this point
-happens inside the worktree path, not the original checkout.
+No issue yet? Write one first, with the problem and what done looks like, and show it as part of step 3.
 
-Read the repo's `CLAUDE.md` now if there is one. Its conventions outrank
-everything in this skill.
+## 2. Split it into milestones
 
-### 2. Plan, then implement
+Look at the code the issue touches, then write the milestones. Each one:
 
-Write a short plan before touching code: the acceptance criteria restated in your
-own words, the files you expect to change, and how the change will be verified.
-Keep it in the reply, not in a file the PR would carry.
+- has a single outcome that fits in one sentence without "and",
+- leaves the project working,
+- ends in a "Done when" line someone can check,
+- names the tests that will prove it.
 
-Check the plan against the "stop and notify" list above. This is the cheapest
-moment to discover the issue is underspecified, and by far the most expensive one
-to skip.
+A small bug is one milestone. Don't invent more.
 
-Then implement:
+Choose the PR structure:
 
-- Smallest change that satisfies the acceptance criteria. Resist adjacent
-  cleanups; they make the review harder and dilute the PR's story. Note them for
-  a follow-up issue instead.
-- Add or update tests where the repo has a test suite. A bug fix without a
-  regression test invites the bug back.
-- Run the repo's own gates before committing, discovered from `package.json`
-  scripts or the equivalent: typecheck, lint, test, build. Green locally is the
-  price of admission for stage 3.
+- **One PR:** up to three milestones that make sense to review together.
+- **Parent and children:** more than three, or work that spans web, mobile and database. The parent PR goes from `project/<issue>-<slug>` to the development branch. Each milestone is a child PR into the project branch.
 
-### 3. Commit, push, open the PR
+## 3. Confirm once
 
-Conventional commits, scoped, with the issue number in the body rather than the
-subject:
+Run `"${CLAUDE_PLUGIN_ROOT}/scripts/identity.sh"` and show the user, in one message:
 
-```
-fix(booking): stop duplicate confirmation emails on retry
+- the GitHub account, repo, Supabase project and Vercel project it found,
+- the milestones and the PR structure,
+- every question you already have.
 
-Refs #42
+Wait for the go-ahead. Then add the plan to the end of the issue body, keeping everything already there:
+
+```markdown
+## Milestones
+- [ ] **M1: <outcome>.** Done when: <check>. Tests: <what they prove>.
+- [ ] **M2: ...**
 ```
 
-Push and open the PR against the repo's base branch (`dev` on cowork-platform,
-not `main`, unless `CLAUDE.md` says otherwise):
+If the request says "plan only", stop here.
+
+## 4. Build the milestones
+
+Work on a branch from the latest development branch, named the way the repo names them. If you use a worktree, move the session into it (`EnterWorktree` in Claude Code): the test hook checks the folder the session is in, not one you only `cd` to. For a parent PR, push the project branch and open the parent as a draft once it has its first child merged.
+
+For each milestone in order, follow the `milestone` skill in unattended mode. The next one starts only when this one is green, with nothing skipped.
+
+**One PR:** the milestones are commits on the same branch. After the first, push and open a draft PR.
+
+**Parent and children:** one child branch per milestone, started from the updated project branch after the previous child has merged. Squash merge each child into the project branch when its checks are green. If the development branch has moved, merge it into the project branch between milestones. Never rebase a pushed branch.
+
+A child PR that touches migrations, auth or payments gets its own review (step 5) before it merges.
+
+The merge guard wants at least one real test check, so a green deploy preview isn't enough. If CI doesn't run on child PRs, record the local full suite on the PR's latest commit:
 
 ```bash
-gh pr create --base <base> --title "<type>(<scope>): <summary>" --body-file <path>
+"${CLAUDE_PLUGIN_ROOT}/scripts/record-status.sh" tests success "unit 412, database 96, browser 50, 0 skipped"
 ```
 
-PR body template:
+PR body, unless the repo has its own template:
 
 ```markdown
 Closes #<issue>
 
 ## What
-One paragraph on the change, in behaviour terms.
-
 ## Why
-The problem from the issue, restated.
-
 ## How
-Notable implementation decisions, and anything a reviewer would otherwise have
-to reverse-engineer from the diff.
-
 ## Test plan
-- [ ] Step a reviewer (or you, at stage 6) can execute verbatim, with the
-      expected result stated.
-- [ ] One box per criterion in the issue, plus regression checks.
-- [ ] Note against any box that can only be run on staging.
-
+- [ ] A step anyone can run word for word, with the expected result.
 ## Out of scope
-Adjacent problems noticed and deliberately left alone.
 ```
 
-Write the test plan as executable instructions, not as a summary of what you
-already ran. It is the artifact stage 6 works through and the thing a human uses
-to re-verify after merge, so "ran the tests" is useless and "POST /bookings twice
-with the same idempotency key, expect one confirmation email" is not.
+A child PR says `Part of #<issue>`, never `Closes`.
 
-`Closes #<issue>` matters: it is what links the PR to the issue and closes it on
-merge. Use `Refs #<issue>` instead when the PR is only part of the fix.
+## 5. Review the whole PR
 
-### 4. Independent review by a fresh agent
+When every milestone is done, mark the PR ready and get a review from an agent that didn't write the code:
 
-Spawn a subagent that has not seen the implementation reasoning. Its
-independence is the entire value here: an agent that watched the code being
-written will rationalise the same blind spots. Give it the issue, the diff, and
-the repo conventions, and nothing about why the choices were made.
+- In Claude Code, run the `code-review` skill with `high <PR number>`.
+- Elsewhere, or if that isn't available, give a fresh agent `references/reviewer-brief.md`, the issue, the diff and the repo's rules. Don't tell it why the code looks the way it does.
+
+Then:
+
+- **Real bug, security hole or unmet "Done when":** fix it, with a test that would have caught it.
+- **Worth fixing but outside the issue:** open a follow-up issue.
+- **Style or taste:** skip it.
+
+Rerun the full suite and have the fixes reviewed once more. If serious findings remain after two rounds, stop and ask. Post one comment on the PR with what was found, what was fixed and what was left, then record the result on the final commit:
 
 ```bash
-git diff <base>...HEAD
+"${CLAUDE_PLUGIN_ROOT}/scripts/record-status.sh" review success "2 rounds, 4 fixed, 1 follow-up"
 ```
 
-Pass the reviewer the brief in `references/reviewer-brief.md`, along with the
-issue body, the full diff, and `CLAUDE.md` if present. It returns findings
-graded `blocker`, `should-fix`, or `nit`.
+The status belongs to one commit. Any later push needs a new one, after reviewing what changed.
 
-**No subagent available:** review the diff yourself in a deliberately separate
-pass. Re-read the diff cold against the issue's acceptance criteria and the
-reviewer brief, and treat your own implementation intent as inadmissible: if the
-code only makes sense given knowledge you have and the diff does not carry, that
-is a finding. Say in the reply that the review was self-run, since it is weaker
-evidence.
+## 6. Work the test plan
 
-### 5. Act on the findings and update the PR
+Run every step for real and tick it in the PR description with the result. A step you couldn't run stays open with `(not run: <reason>)`. Never tick a box you didn't execute. If a step needs the user, that is a reason to stop, not to merge.
 
-- **blocker**: fix it. Non-negotiable.
-- **should-fix**: fix it, unless it expands scope past the issue, in which case
-  file a follow-up issue and link it.
-- **nit**: apply if it is a one-liner, otherwise skip.
+## 7. Merge
 
-Push follow-up commits (never amend and force-push a PR that is already under
-human review), then post one comment on the PR summarising the review round:
-what was raised, what was fixed and in which commit, what was consciously not
-fixed and why. Reviewers trust a PR that says what it declined to do.
+Check that the development branch does **not** deploy to or migrate a production database. Look at the deploy workflows and the repo's rules, not at the branch name.
 
-If a fix invalidates part of the PR description, update the description too. A
-stale PR body is a bug in the PR.
+- **It doesn't:** squash merge, pinned to the reviewed commit:
 
-Re-run the repo's gates after the follow-up commits. Review fixes break builds
-more often than original implementations do, because they arrive with less
-testing attention.
+  ```bash
+  gh pr merge <number> --squash --match-head-commit <sha>
+  ```
 
-### 6. Work the test plan and tick the boxes
+- **It does, or you can't tell, or the base is the release branch:** leave the PR ready and ask the user to approve the merge.
 
-Execute the Test plan from the PR description for real, top to bottom, and update
-the checklist in the PR description as you go:
+The merge guard refuses when a check is red, still running or missing, or when the review isn't recorded. Fix the cause. Never look for another way to merge.
 
-```bash
-gh pr view <n> --json body -q .body > /tmp/pr-body.md
-# edit the checklist, then:
-gh pr edit <n> --body-file /tmp/pr-body.md
-```
+Afterwards confirm that the issue closed (close it with a comment if the development branch isn't the default branch), the staging deploy succeeded, and remove your own merged branches and worktrees.
 
-Where to run each step:
+## 8. Report
 
-- **Locally** by default: unit and integration tests, lint, typecheck, build, and
-  anything that only needs the dev server plus a local or branch database.
-- **On staging** when the step depends on infrastructure the local environment
-  fakes or lacks: webhooks from a real provider, scheduled jobs, email delivery,
-  auth flows against the real identity provider, anything Vercel-preview or
-  Hetzner-specific. Use the PR's deploy preview when the repo produces one.
+Run `"${CLAUDE_SKILL_DIR}/scripts/notify.sh" "<repo>#<issue> merged" "<title>"`, then at most eight lines: what now works, the PR link, test counts, what the review found, follow-up issues, and what needs the user.
 
-Marking boxes honestly is the whole point of this stage. Use:
+## When to bring the user in
 
-- `- [x]` passed, with the observed result appended if it is not obvious.
-- `- [ ]` still unrun, with `(not run: <reason>)` appended. Never tick a box you
-  did not execute, and never quietly delete one you could not.
-- `- [x] ~~step~~` only when the step turned out not to apply, with the reason.
+Stop, leave the branch committed, and end the message with a line starting `NEEDS YOU:` that says what is wrong and what the options are. Do this when:
 
-A failure here is a real finding, not a retry prompt: fix it, push, and re-run
-the affected steps. If the failure needs a decision or cannot be reproduced in
-three attempts, stop and notify per the autonomy contract, leaving the checklist
-showing exactly how far it got.
+- the same test is still red after three attempts,
+- a test can only pass by skipping, weakening or deleting it,
+- tests were red before you started,
+- the issue has two reasonable readings that behave differently,
+- the work needs a login, a secret, a paid service or a new account,
+- a migration would delete or rewrite existing data.
 
-If checks are still running on CI, say so rather than implying they passed
-(`gh pr checks <n>`).
+Everything else is yours to decide. Record the choice in the PR and carry on.
 
-### 7. Notify
+## Rules that always hold
 
-Ring the terminal bell and print the summary:
-
-```bash
-scripts/notify.sh "PR #<n> ready" "<repo>#<issue>: <title>"
-```
-
-Then keep the chat reply short. The user wants the state of the world, not a
-retelling of the workflow:
-
-- PR URL and title
-- what changed, in one or two lines
-- review outcome (counts by severity, and what was left unfixed)
-- test plan result: boxes ticked out of total, and any left unrun with the reason
-- CI status, if checks have reported
-- anything that needs them: a decision, a blocked step, a follow-up issue filed
-
-When the run stopped early, the same bell fires and the summary leads with the
-blocker and the options, not with what was completed.
-
-## Multiple issues
-
-If the user hands over several issues, run them one at a time, each in its own
-worktree and PR. Do not batch unrelated fixes into a single branch: it makes
-review harder, ties unrelated changes to one merge decision, and breaks the
-`Closes #N` link for all but one issue. Related issues that genuinely share a
-change set can share a PR, with a `Closes #N` line each.
-
-## Notes on judgment
-
-- **The issue is the spec, the comments are the amendments.** When body and
-  comments disagree, the newest comment from the issue author wins, and say in
-  the PR that you read it that way.
-- **A green local build is not a green PR.** CI runs things the local machine
-  does not. Check `gh pr checks` before declaring done, and if checks are still
-  running, say so rather than implying success.
-- **An unticked box is information, a falsely ticked one is damage.** The
-  checklist is the only signal the reviewer has about what was actually
-  exercised. `(not run: needs real Stripe webhook)` tells them where to look;
-  a tick that was never earned sends them into a merge believing it was.
-- **Scope creep is the failure mode of autonomous runs.** Every extra file in the
-  diff costs reviewer trust. When tempted, file the follow-up issue instead: it is
-  faster, and it survives the PR being rejected.
-- **Never bury a stop.** A run that stops at stage 2 and says so clearly is worth
-  more than one that guesses and produces a plausible-looking PR built on the
-  wrong reading of the issue.
+- Never merge into the release branch, tag a release or deploy to production without the user.
+- Never bypass the hooks, use `--admin`, or force-push a shared branch.
+- Schema changes go through migration files, never straight to a hosted database.
+- Several issues are handled one at a time, each with its own PR.

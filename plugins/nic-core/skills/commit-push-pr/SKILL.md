@@ -50,7 +50,7 @@ If nothing is staged, ask the user what to stage or suggest staging all modified
 2. If no PR exists, create one:
    - Title: concise summary under 70 characters
    - Body: structured with Summary, Test Plan, and any relevant context
-   - Base branch: `dev` (always use `gh pr create --base dev`)
+   - Base branch: `dev` if it exists on origin, otherwise the default branch
 3. If a PR exists, inform the user and show the PR URL.
 
 ## Guards
@@ -59,7 +59,7 @@ If nothing is staged, ask the user what to stage or suggest staging all modified
 - Never force push
 - Never commit files matching: `.env*`, `*.pem`, `*credentials*`, `*secret*`
 - Always show the commit message and PR body for user approval before executing
-- PR base is always `dev`. Never target `main` unless the user explicitly asks (e.g., "create a release PR", "merge dev into main")
+- In a repo with a `dev` branch, never target `main` unless the user explicitly asks (e.g., "create a release PR", "merge dev into main")
 - `dev→main` PRs are release PRs — only create them when explicitly requested
 
 ## TODO
