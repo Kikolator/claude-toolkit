@@ -1,5 +1,5 @@
 {
-  "description": "Keeps Claude working while tests are red or skipped, and guards merges.",
+  "description": "Keeps Claude working while tests are red or skipped, guards merges, and leaves approvals to Nic.",
   "hooks": {
     "Stop": [
       {
@@ -13,6 +13,12 @@
         "matcher": "Bash|mcp__.*merge_pull_request.*",
         "hooks": [
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/merge-guard.sh", "timeout": 60 }
+        ]
+      },
+      {
+        "matcher": "Bash|mcp__.*(issue|label|pull_request).*",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/approval-guard.sh", "timeout": 30 }
         ]
       }
     ]

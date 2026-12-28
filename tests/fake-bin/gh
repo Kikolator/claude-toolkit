@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Fake gh for the hook tests. Prints $FAKE_PR for `gh pr view` and
 # $FAKE_GH_MERGED (a merged PR's commit) for `gh pr list`, $FAKE_GH_OPEN and
-# $FAKE_GH_FILES for open PRs and their files, logs every call.
+# $FAKE_GH_FILES for open PRs and their files, logs every call. Issues come from
+# $FAKE_GH_ISSUE (view), $FAKE_GH_ISSUES (list) and $FAKE_TIMELINES/<number>.json.
 printf '%s\n' "$*" >>"${FAKE_GH_LOG:-/dev/null}"
 case "$1 $2" in
   "pr view") [ -n "${FAKE_PR:-}" ] || exit 1; printf '%s\n' "$FAKE_PR" ;;
   "pr list") case "$*" in *open*) printf '%s\n' "${FAKE_GH_OPEN:-}" ;; *) printf '%s\n' "${FAKE_GH_MERGED:-}" ;; esac ;;
+  "issue view") [ -n "${FAKE_GH_ISSUE:-}" ] || exit 1; printf '%s\n' "$FAKE_GH_ISSUE" ;;
+  "issue list") printf '%s\n' "${FAKE_GH_ISSUES:-[]}" ;;
+  "api repos/"*/timeline*) n="${2%/timeline*}"; cat "$FAKE_TIMELINES/${n##*/}.json" ;;
   "api --paginate") printf '%s\n' "${FAKE_GH_FILES:-}" ;;
   *) exit 0 ;;
 esac

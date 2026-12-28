@@ -57,7 +57,7 @@ Workflow and review tooling that applies to any repo. ~1.7k always-on tokens.
 | Skill | What it does |
 |-------|-------------|
 | **issue-to-pr** | Takes a GitHub issue to a reviewed squash merge on `dev`, in its own worktree: milestones, tests first, one PR or a parent with child PRs, independent review, merge. |
-| **issue-release-planner** | Turns open GitHub issues into a sequenced implementation and release plan, batched by PR and classified by semver impact. |
+| **issue-release-planner** | Turns open GitHub issues into a sequenced implementation and release plan, batched by PR and classified by semver impact. Also runs the approval queue (below). |
 | **milestone** | Builds one milestone from an issue or task list: failing tests, build, full suite, visual check, docs, commit. |
 | **commit-push-pr** | Commits staged changes, pushes, and opens a PR with a structured description. |
 | **wrap-up** | Saves session context to a `WRAP_UP.md` handoff for the next session. |
@@ -68,10 +68,13 @@ Workflow and review tooling that applies to any repo. ~1.7k always-on tokens.
 |------|-------------|
 | **stop-gate** | Claude can't finish while the project's `gate` fails or its changes add a skipped or focused test. Ends the turn after three attempts, or when Claude writes `NEEDS YOU:`. |
 | **merge-guard** | Blocks `gh pr merge` without green checks, and into `dev` without a recorded review. Asks you before any merge into `main` or direct push to `main` or `dev`. |
+| **approval-guard** | Stops Claude from setting the label `nic-approved`. |
 
-A project opts in to `stop-gate` with a `gate` script in `package.json` (lint, type check, unit tests), or an executable `scripts/gate` for other stacks. If the project already has its own Stop hook for this, remove that one. Both hooks need `jq`, and `merge-guard` also needs `perl` (part of macOS).
+A project opts in to `stop-gate` with a `gate` script in `package.json` (lint, type check, unit tests), or an executable `scripts/gate` for other stacks. If the project already has its own Stop hook for this, remove that one. All hooks need `jq`, and the two guards also need `perl` (part of macOS).
 
 The evidence `merge-guard` reads is stored on GitHub as commit statuses: `nic/review`, and `nic/tests` where CI doesn't run (`nic/partial` for a child PR whose other suites only run in CI). `scripts/record-status.sh` writes them. The hooks catch the normal commands. They are a guard rail, not a security boundary.
+
+**Approval queue.** `issue-release-planner` can prepare a few issues per run: it labels each `agent-ready` or `needs-nic` and comments a recommendation. You approve with the label `nic-approved`, for example from the GitHub app. To change something, reply first. Then "build the next approved issue" starts `issue-to-pr` on the top one. Ask "how often did I just say yes this week" to see how many proposals you confirmed unchanged.
 
 To work on several issues at the same time, open one session per issue. `issue-to-pr` gives each its own folder in `.claude/worktrees/`, the same place Claude Code uses, and removes it after the merge. `scripts/worktree.sh` does both. If your tests or linter run from the repo root, exclude `.claude/`, or the main folder also checks the code in the worktrees. For a worktree without an issue, ask Claude Code for one: that is built in.
 
@@ -118,6 +121,8 @@ Just ask in natural language — Claude picks the right skill or agent.
 ```
 > Take issue #42                             → issue-to-pr
 > What should I work on first?               → issue-release-planner
+> Prepare the approval queue                 → issue-release-planner
+> Build the next approved issue              → issue-to-pr
 > Do the next milestone                      → milestone
 > Review the changes I just made             → code-reviewer
 > Check the error handling in my API routes  → silent-failure-hunter

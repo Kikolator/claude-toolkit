@@ -24,6 +24,8 @@ Commands, branches and conventions come from the repo's `AGENTS.md` or `CLAUDE.m
 
 **State lives in GitHub**, not in the conversation: milestones in the issue, progress in its checkboxes, evidence as commit statuses on the PR. Any session or tool can pick the work up from there.
 
+**No issue named?** When the user asks for the next approved issue, or a scheduled run does, take the top one of `"${CLAUDE_PLUGIN_ROOT}/skills/issue-release-planner/scripts/queue.sh" next`. If nothing is approved, say so and stop. `agent-ready` is the planner's opinion, not an approval. Never set `nic-approved` yourself.
+
 ## 1. Read the issue
 
 ```bash
@@ -31,6 +33,8 @@ gh issue view <number> --json number,title,body,labels,comments,state
 ```
 
 Read the comments too: the newest one from the author wins over the body. If the issue already has a `## Milestones` section, this is a resumed run: check what is merged, make sure CI on the open PR into the development branch is green, and continue at the first open milestone.
+
+On an issue with the label `nic-approved`, the last comment that starts with `<!-- nic-queue` is what was approved, together with Nic's replies to it. Build that, and don't ask again what it already answers. If the code turns out to need something it doesn't cover, that is a new question.
 
 Then check what is already fixed, because issues go stale. Fetch, and compare every point of the issue with the code on the latest development branch and with `git log origin/<development branch> -E --grep "#<number>([^0-9]|$)"`. Plan only what is left and name the rest in the plan, with the PR that fixed it. If nothing is left, say so with the evidence and offer to close the issue. Don't build anything.
 
