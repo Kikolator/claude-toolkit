@@ -1,7 +1,7 @@
 ---
 name: issue-release-planner
 description: >-
-  Turn a repository's open GitHub issues into a sequenced implementation and release plan, saved as a markdown file in docs/. Use this whenever the user wants to triage or prioritize GitHub issues, decide what to work on first, figure out which issues can be batched into the same PR or release versus kept separate, or classify fixes by semver impact (patch / minor / major version bump). Trigger on phrases like "plan my issues", "what should I work on first", "release plan", "group these issues", "which of these is a breaking change", "how should I version this", or any request that mixes GitHub issues with prioritization, batching, or versioning. Also trigger when the user points at a repo and asks for a roadmap, sprint plan, or release strategy derived from its issues, even if they don't say the word "skill".
+  Turn a repository's open GitHub issues into a sequenced implementation and release plan, saved as a markdown file in docs/. Use this whenever the user wants to triage or prioritize GitHub issues, decide what to work on first, figure out which issues can be batched into the same PR or release versus kept separate, or classify fixes by semver impact (patch / minor / major version bump). Trigger on phrases like "plan my issues", "what should I work on first", "release plan", "group these issues", "which of these is a breaking change", "how should I version this", or any request that mixes GitHub issues with prioritization, batching, or versioning. Also trigger when the user points at a repo and asks for a roadmap, sprint plan, or release strategy derived from its issues, even if they don't say the word "skill". Also use it for the approval queue: "prepare the queue", "morning planning run", "which issues can agents take", "what is waiting for me", "how often did I just say yes".
 ---
 
 # Issue Release Planner
@@ -9,6 +9,11 @@ description: >-
 Read a repo's open issues, cross-reference them against the actual code, then produce a single markdown plan in `docs/` that answers four questions the user cares about: what to work on first, what to batch together, what to keep separate, and what each change costs in semver terms (patch / minor / major). Optionally, mirror that plan into GitHub as milestones and labels, but only after explicit approval.
 
 The value of this skill is judgment, not just listing issues. Anyone can run `gh issue list`. The point is to look at the code each issue touches, reason about blast radius and dependencies, and hand the user a plan they can execute in order without hitting avoidable merge conflicts or shipping a breaking change inside a patch release.
+
+## Two ways to run
+
+- **The full plan:** everything below. It ends in a markdown file.
+- **The approval queue:** a short, regular run that labels a few issues `agent-ready` or `needs-nic`, each with a recommendation, and leaves the approval to Nic. For this one, or for a question about it, follow `references/approval-queue.md` and skip the rest of this file, except where it points back.
 
 ## Access model
 
