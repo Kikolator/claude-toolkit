@@ -4,9 +4,9 @@
 # are joined, heredoc bodies and comments are left out. Commands inside $(...),
 # backticks, loops, `bash -c "..."` and heredocs fed to a shell are printed too.
 # A subshell is wrapped in a line "(" and a line ")", because a cd in it ends there.
-# Wrappers such as time, env and timeout are stripped. Variables set for the rest
-# of the line are printed as a line "=" followed by the NAME=value words.
-# It reads, it never runs.
+# Wrappers such as time, env and timeout are stripped. Variables with a certain
+# value come first, as a line "=" followed by NAME=value words. It reads, it never
+# runs.
 use strict;
 use warnings;
 
@@ -14,7 +14,29 @@ my $SEP   = "\x1f";
 my $SHELL = qr{^(?:bash|sh|zsh|dash|eval)$};
 local $/;
 my $input = <STDIN>;
-parse(defined $input ? $input : '', 0);
+$input = '' unless defined $input;
+variables($input);
+parse($input, 0);
+
+# Only what can't go wrong: plain values set at the very start of the command, for
+# names that are nowhere else in it except as $NAME or ${NAME}.
+sub variables {
+  my ($s) = @_;
+  my %known = defined $ENV{HOME} && $ENV{HOME} =~ m{^/[^\n\x1f]*$} ? (HOME => $ENV{HOME}) : ();
+  while ($s =~ /\G\s*(?:export[ \t]+)?([A-Za-z_]\w*)=(?:"([^"`\\\n]*)"|'([^'\$\n]*)'|([\w.\/:\@%+,~\$\{\}-]*))(?=[ \t]*(?:;|\n|&&)|[ \t]+[A-Za-z_]\w*=)[ \t]*(?:;|\n|&&)?/gc) {
+    my ($name, $value, $bare) = ($1, $2 // $3 // $4, defined $4);
+    $value =~ s{^~(?=/|$)}{$known{HOME} // '~'}e if $bare;
+    $value =~ s/\$(?:\{(\w+)\}|(\w+))/$known{$1 \/\/ $2} \/\/ '$'/ge;
+    delete $known{$name};
+    $known{$name} = $value if length $value && $value !~ /\$/;
+  }
+  for my $name (keys %known) {
+    (my $rest = $s) =~ s/\$(?:\{$name\}|$name\b)//g;
+    my $mentions = () = $rest =~ /\b$name\b/g;
+    delete $known{$name} if $mentions > ($name eq 'HOME' ? 0 : 1);
+  }
+  print join($SEP, '=', map { "$_=$known{$_}" } sort keys %known), "\n" if %known;
+}
 
 sub parse {
   my ($s, $depth) = @_;
@@ -69,7 +91,7 @@ sub commands {
           last if $nl eq '';
         }
         my @c = strip(@{ $h->{cmd} || [] });
-        parse($body, $depth + 1) if $piped_shell || (@c && $c[0] =~ $SHELL);
+        if ($piped_shell || (@c && $c[0] =~ $SHELL)) { print "(\n"; parse($body, $depth + 1); print ")\n"; }
       }
       @heredocs = (); $piped_shell = 0;
       next;
@@ -164,23 +186,11 @@ sub strip {
   return @w;
 }
 
-# `S=/tmp` and `export S=/tmp` last. In `S=/tmp ls` it is only set for ls.
-sub assignments {
-  my @w = @_;
-  shift @w while @w && $w[0] =~ /^(?:if|then|else|elif|do|while|until|!|\{)$/;
-  if (@w && $w[0] =~ /^(?:export|local|declare|typeset|readonly)$/) { shift @w; @w = grep { !/^-/ } @w; }
-  elsif (grep { !/^[A-Za-z_]\w*\+?=/ } @w) { return; }
-  @w = grep { /=/ } @w;
-  s/[\n\x1f]/ /g for @w;
-  print join($SEP, '=', @w), "\n" if @w;
-}
-
 sub emit {
   my ($words, $depth) = @_;
-  assignments(@$words);
   my @w = strip(@$words);
   return unless @w;
-  if ($w[0] eq 'eval') { parse(join(' ', @w[1 .. $#w]), $depth + 1); return; }
+  if ($w[0] eq 'eval') { print "eval\n"; parse(join(' ', @w[1 .. $#w]), $depth + 1); return; }
   if ($w[0] =~ $SHELL) {
     for my $i (1 .. $#w - 1) {
       if ($w[$i] =~ /^-\w*c$/) { print "(\n"; parse($w[$i + 1], $depth + 1); print ")\n"; last; }

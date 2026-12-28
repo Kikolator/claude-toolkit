@@ -11,6 +11,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INPUT="$(cat)"
+HOME="${HOME:-}" # unset in some services; an error here would let everything pass
 
 for need in jq perl; do
   command -v "$need" >/dev/null 2>&1 && continue
@@ -46,39 +47,32 @@ folder() { # folder <base> <path> -> absolute path, or nothing when unknown
   case "$2" in /*) ;; *) [ -n "$1" ] || return 0; set -- "$1" "$1/$2" ;; esac
   (cd "$2" 2>/dev/null && pwd)
 }
-# Variables set earlier in the command. Only one plain value counts as known: a
-# second value, one set in a subshell, or one read from elsewhere does not.
-VARS=$'\n'"HOME=$HOME"$'\n'
-forget() { VARS="${VARS}$1=?"$'\n'; }
-value_of() { # value_of <name> -> its value, or fails when unknown
-  local all; all="$(printf '%s' "$VARS" | grep -E "^($1|\*)=")"
-  [ -n "$all" ] && [ "$all" != "$1=?" ] && [ "$(printf '%s\n' "$all" | wc -l)" -eq 1 ] && printf '%s' "${all#*=}"
-}
+
+# The variables shell-commands.pl is certain about. A child shell may not have
+# them, and eval or a sourced file can change them.
+VARS=""
+case "$WORDS" in =*) VARS="$(printf '%s\n' "$WORDS" | sed -n '1s/^=.//p' | tr '\037' '\n')" ;; esac
+! printf '%s\n' "$WORDS" | tr '\037' ' ' | grep -qE '^(eval|source|\.)( |$)' || VARS=""
+
 filled_in() { # filled_in <text> -> the text with its variables filled in, or nothing
-  local text="$1" name value
-  while [[ "$text" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*) ]]; do
-    name="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
-    value="$(value_of "$name")" || return 0
-    text="${text%%"${BASH_REMATCH[0]}"*}$value${text#*"${BASH_REMATCH[0]}"}"
-  done
+  local text="$1" pair
+  if [ $LEVEL = 0 ]; then
+    while IFS= read -r pair; do
+      [ -n "$pair" ] || continue
+      text="$(printf '%s' "$text" | NAME="${pair%%=*}" VALUE="${pair#*=}" perl -pe 's/\$(?:\{$ENV{NAME}\}|$ENV{NAME}\b)/$ENV{VALUE}/g')"
+    done <<<"$VARS"
+  fi
   case "$text" in *'$'* | *'`'*) return 0 ;; esac
   printf '%s' "$text"
-}
-remember() { # remember <NAME=value>...
-  local pair value
-  shift
-  for pair in "$@"; do
-    case "$pair" in *+=*) forget "${pair%%+=*}"; continue ;; esac
-    value="$(filled_in "${pair#*=}")"
-    if [ $LEVEL -gt 0 ] || [ -z "$value" ]; then forget "${pair%%=*}"
-    else VARS="${VARS}${pair%%=*}=$value"$'\n'; fi
-  done
 }
 
 shared() { case "$1" in main | master | dev | develop) return 0 ;; */*) return 1 ;; *-dev) return 0 ;; esac; return 1; }
 
+# The top folder of the repo that a folder is in.
+top() { git -C "${1:-/nowhere}" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$1"; }
+
 current_branch() { # current_branch <folder>
-  if [ -n "$SWITCHED" ] && [ "$SWITCHED_DIR" = "$1" ]; then printf '%s' "$SWITCHED"
+  if [ -n "$SWITCHED" ] && [ "$SWITCHED_DIR" = "$(top "$1")" ]; then printf '%s' "$SWITCHED"
   elif [ -n "$1" ]; then git -C "$1" branch --show-current 2>/dev/null
   else printf '?'; fi
 }
@@ -117,7 +111,7 @@ git_command() {
           git -C "$dir" show-ref -q --verify "refs/heads/$ref" ||
             git -C "$dir" show-ref -q --verify "refs/remotes/origin/$ref" || return
         fi
-        SWITCHED="$ref"; SWITCHED_DIR="$dir"
+        SWITCHED="$ref"; SWITCHED_DIR="$(top "$dir")"
       fi
       return ;;
     push) ;;
@@ -218,10 +212,6 @@ while IFS= read -r line; do
       esac
       BEFORE="$went" ;;
     popd) HERE_DIR="" ;;
-    =) remember "${w[@]}" ;;
-    for | select | read | unset | mapfile | readarray | getopts | printf)
-      for name in "${w[@]:1}"; do [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && forget "$name"; done ;;
-    . | source) forget "*" ;;
     git) git_command "${w[@]}" ;;
     gh) gh_command "${w[@]}" ;;
   esac

@@ -48,7 +48,7 @@ A small bug is one milestone. Don't invent more.
 Choose the PR structure:
 
 - **One PR:** up to three milestones that make sense to review together.
-- **Parent and children:** more than three, or work that spans web, mobile and database. The parent PR goes from `project/<issue>-<slug>` to the development branch. Each milestone is a child PR into the project branch.
+- **Parent and children:** more than three, or work that spans web, mobile and database. The parent PR goes from `project/<issue>-<slug>` to the development branch. Each milestone is a child PR into the project branch. If the work touches migrations, auth or payments and their tests can only run in CI, use one PR, because CI usually doesn't run on child PRs.
 
 ## 3. Confirm once
 
@@ -76,14 +76,15 @@ For each milestone in order, follow the `milestone` skill in unattended mode. Th
 
 **One PR:** the milestones are commits on the same branch. After the first, push and open a draft PR.
 
-**Parent and children:** one child branch per milestone, started from the updated project branch after the previous child has merged. Squash merge each child into the project branch when its checks are green. If the development branch has moved, merge it into the project branch between milestones. Never rebase a pushed branch.
+**Parent and children:** one child branch per milestone, started from the updated project branch after the previous child has merged. Squash merge each child into the project branch when its checks are green. Never rebase a pushed branch.
 
 A child PR that touches migrations, auth or payments gets its own review (step 5) before it merges.
 
 The merge guard wants at least one real test check, so a green deploy preview isn't enough. CI often doesn't run on child PRs. That is fine, and don't add a CI trigger for project branches: those results would still count if the PR is later pointed at the development branch. Instead:
 
-- Run every suite that works locally on the child, and record it on the PR's latest commit. Name what didn't run.
-- After each child merges, wait for CI on the parent PR. It targets the development branch, so it runs everything on all the work so far. The next milestone starts only when the parent is green. If the parent is red, fix that first, in its own child PR.
+- Run every suite that works locally on the child, and record it on the PR's latest commit. Name what didn't run. This is the one exception to "nothing skipped", and never for a child that touches migrations, auth or payments: that one needs its database and browser tests green before it merges.
+- After each child merges, bring the project branch up to date with the development branch first, because CI doesn't start on a PR with conflicts. Then wait for CI on the parent PR. It targets the development branch, so it runs on all the work so far. The next milestone starts only when the parent is green. If it is red, fix that first, in its own child PR.
+- No CI on the parent either? Run the full suite locally on the project branch and record it on the parent's latest commit.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/record-status.sh" tests success "unit 412, 0 skipped. Database and browser: on the parent"
