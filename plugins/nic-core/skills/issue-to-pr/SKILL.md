@@ -32,7 +32,7 @@ gh issue view <number> --json number,title,body,labels,comments,state
 
 Read the comments too: the newest one from the author wins over the body. If the issue already has a `## Milestones` section, this is a resumed run: check what is merged, make sure CI on the open PR into the development branch is green, and continue at the first open milestone.
 
-Then check what is already fixed, because issues go stale. Fetch, and compare every point of the issue with the code on the latest development branch and with `git log --grep "#<number>"`. Plan only what is left and name the rest in the plan, with the PR that fixed it. If nothing is left, say so with the evidence and offer to close the issue. Don't build anything.
+Then check what is already fixed, because issues go stale. Fetch, and compare every point of the issue with the code on the latest development branch and with `git log origin/<development branch> -E --grep "#<number>([^0-9]|$)"`. Plan only what is left and name the rest in the plan, with the PR that fixed it. If nothing is left, say so with the evidence and offer to close the issue. Don't build anything.
 
 No issue yet? Write one first, with the problem and what done looks like, and show it as part of step 3.
 
@@ -52,14 +52,13 @@ Choose the PR structure:
 - **One PR:** up to three milestones that make sense to review together.
 - **Parent and children:** more than three, or work that spans web, mobile and database. The parent PR goes from `project/<issue>-<slug>` to the development branch. Each milestone is a child PR into the project branch. If the work touches migrations, auth or payments and their tests can only run in CI, use one PR, because CI usually doesn't run on child PRs.
 
-**Migrations: one issue at a time per staging database.** Worktrees separate files, not the database. If a milestone needs a migration, look for one that isn't merged yet, in the worktrees and in the open PRs:
+**Migrations: one issue at a time per staging database.** Worktrees separate files, not the database. If a milestone needs a migration, look for one of another issue that isn't merged yet. This checks the other worktrees and the open PRs:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" unmerged <migrations folder>
-gh pr list --limit 100 --json number,title,files --jq '.[] | select(any(.files[]; .path | startswith("<migrations folder>"))) | "#\(.number) \(.title)"'
+"${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" unmerged <migrations folder from the top of the repo>
 ```
 
-If another issue has one, plan yours, but push no migration to staging until that one has merged. Say in step 3 what it waits for. Run both checks again right before every migration you push, because another session may have started since. If the push reports migrations you don't have, stop: that is a `NEEDS YOU:`.
+If it lists any, plan your issue, but push no migration to staging until those have merged. Say in step 3 what it waits for. Run it again right before every migration you push, because another session may have started since. Then merge the development branch into yours, and give your migration a later timestamp if a newer one came in. If the push still reports migrations you don't have, stop: that is a `NEEDS YOU:`.
 
 ## 3. Confirm once
 

@@ -15,6 +15,7 @@ git switch -q main
 echo secret >apps/web/.env.local; mkdir -p supabase/.temp; echo ref >supabase/.temp/project-ref; printf private >.git/info/exclude; touch private
  mkdir -p node_modules/pkg apps/web/node_modules/dep apps/old/node_modules
 echo m >node_modules/pkg/i; echo d >apps/web/node_modules/dep/i
+merged() { export FAKE_GH_MERGED="$1"; }
 run() { "$WT" "$@" >"$TMP/out" 2>&1 && echo ok || echo refused; }
 
 echo busy >apps/web/page # someone else's unfinished work in the main folder
@@ -52,16 +53,45 @@ check "pulls pushed commits"       "ok theirs" "$(run start fix/13) $(git -C "$W
 git -C "$W/fix-13" commit -q --allow-empty -m mine
 check "diverged is reported"       "ok 1 mine" "$(run start fix/13) $(grep -c WARNING "$TMP/out") $(git -C "$W/fix-13" log -1 --format=%s)"
 
+(cd "$TMP/other" && git switch -q --detach origin/dev && git switch -qc fix/18 && echo '{"v":2}' >package-lock.json && git commit -qam lock1 && git push -q origin fix/18)
+FAKE_NPM_REWRITES=1 run start fix/18 >/dev/null
+check "lockfile stays as committed" "" "$(git -C "$W/fix-18" status --porcelain)"
+(cd "$TMP/other" && echo '{"v":3}' >package-lock.json && git commit -qam lock2 && git push -q origin fix/18)
+check "installs again after a pull" "ok 2" "$(run start fix/18) $(grep -c done "$W/fix-18/node_modules/.installed")"
+echo $$ >.git/nic-core-start-fix-18
+check "another start is running"   refused "$(run start fix/18)"
+echo 999999 >.git/nic-core-start-fix-18
+check "that start was cut off"     "ok no" "$(run start fix/18) $([ -e .git/nic-core-start-fix-18 ] && echo yes || echo no)"
+echo shared >../shared.env; ln -s ../shared.env .env
+check "linked .env"                "ok shared" "$(run start fix/19) $(cat "$W/fix-19/.env" 2>/dev/null)"
+rm .env
+merged "$(git -C "$TMP/other" rev-parse origin/fix/18)"; git branch -q older origin/fix/18~1
+git -C "$TMP/other" push -q origin fix/18:older
+(cd "$W/fix-18" && git reset -q --hard HEAD~1)
+check "finish: merged a later one" "ok " "$(run finish fix/18) $(git branch --list fix/18)"
+git branch -q -D older
+check "unmerged: wrong folder"     refused "$(run unmerged nowhere)"
+
 mkdir -p "$W/fix-14/db" "$P/db"; echo a >"$W/fix-14/db/1.sql"; echo b >"$P/db/2.sql"; git -C "$P" add db; git -C "$P" commit -qm sql
 check "unmerged: both kinds"       "ok 2" "$(run unmerged db) $(grep -c 'sql (fix' "$TMP/out")"
 (cd "$TMP/other" && git switch -q dev && mkdir db && echo b >db/2.sql && git add -A && git commit -qm squashed && git push -q origin dev)
+export FAKE_GH_OPEN="7 dev feat/far
+8 main dev" FAKE_GH_FILES="db/9.sql
+db/2.sql
+src/a"
+check "unmerged: open PRs"         "ok 1" "$(run unmerged db) $(grep -c 'db/9.sql (#7' "$TMP/out")"
+check "unmerged: not release PRs"  0 "$(grep -c '#8' "$TMP/out")"
+unset FAKE_GH_OPEN FAKE_GH_FILES
+(cd "$TMP/other" && git mv db/2.sql db/3.sql && git commit -qm renamed && git push -q origin dev && git switch -qc old HEAD~1 && git push -q origin old)
+run start old >/dev/null
+check "unmerged: renamed since"    0 "$(run unmerged db >/dev/null; grep -c '(old' "$TMP/out")"
+(cd "$TMP/other" && git switch -q dev && git mv db/3.sql db/2.sql && git commit -qm back && git push -q origin dev)
 check "unmerged: after a squash"   "ok db/1.sql" "$(run unmerged db) $(cut -d' ' -f1 "$TMP/out")"
 
 git -C "$W/fix-17" switch -q -c fix/17-m2
 check "folder has another branch"  "refused yes" "$(run start fix/17) $(grep -q 'fix/17-m2' "$TMP/out" && echo yes || echo no)"
 git -C "$W/fix-17" switch -q fix/17
 
-merged() { export FAKE_GH_MERGED="$1"; }
 merged ""
 check "finish: no merged PR"       refused "$(run finish fix/12-dates)"
 merged 0000000000000000000000000000000000000000

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 # Fake npm for the worktree tests: `npm install` marks the folder, or fails on demand.
 [ -z "${FAKE_NPM_FAILS:-}" ] || exit 1
-mkdir -p node_modules && echo done >node_modules/.installed
+mkdir -p node_modules && echo done >>node_modules/.installed
+[ -z "${FAKE_NPM_REWRITES:-}" ] || echo "{}  " >package-lock.json
