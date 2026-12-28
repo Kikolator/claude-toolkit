@@ -190,6 +190,39 @@ check "push everything"          ask   "$(guard 'git push --all')"
 check "delete dev"               ask   "$(guard 'git push origin --delete dev')"
 check "unknown branch"           deny  "$(guard 'git push origin "$BRANCH"')"
 
+# A folder kept in a variable. The guard follows it when the value is certain.
+git -C "$TMP/repo" checkout -q -b feat/x
+while IFS= read -r line; do
+  check "folder in a variable: $line" allow "$(guard "$line")"
+done <<EOF
+S=$TMP; cd \$S/repo; git push
+S="$TMP" && cd "\$S/repo" && git push -q 2>&1 | tail -2
+S=$TMP; D=\${S}/repo; cd "\$D" && git push
+export S=$TMP; cd \$S/repo && git push
+S=$TMP; git -C \$S/repo push
+S=$TMP; git -C \$S -C repo push
+S=$TMP X=1; cd \$S/repo && git push
+EOF
+while IFS= read -r line; do
+  check "folder not certain: $line" deny "$(guard "$line" "$TMP/repo")"
+done <<EOF
+cd \$S/repo; git push
+S=\$(mktemp -d); cd \$S; git push
+S=$TMP/repo; S=/tmp; cd \$S; git push
+S=$TMP/repo; [ -f x ] && S=/tmp; cd \$S; git push
+(S=$TMP/repo); cd \$S; git push
+S=$TMP/repo ls; cd \$S; git push
+S=$TMP/repo; read S; cd \$S; git push
+S=$TMP/repo; for S in a b; do cd \$S; git push; done
+S=$TMP/repo; unset S; cd \$S; git push
+S=$TMP/repo; S+=x; cd \$S; git push
+S=$TMP/repo; . ./env.sh; cd \$S; git push
+EOF
+git -C "$TMP/repo" checkout -q -b dev
+check "variable folder, on dev"  ask   "$(guard "S=$TMP; cd \$S/repo && git push")"
+pr dev "$OK" "$REVIEW"
+check "variable folder, merge"   allow "$(guard "S=$TMP; cd \$S/repo && gh pr merge 5 --squash")"
+
 # MCP merge tools
 out="$(printf '{"tool_name":"mcp__github__merge_pull_request","tool_input":{}}' | "$HOOKS/merge-guard.sh" | jq -r .hookSpecificOutput.permissionDecision)"
 check "MCP merge tool" deny "$out"
