@@ -70,7 +70,7 @@ Workflow and review tooling that applies to any repo. ~1.7k always-on tokens.
 | **stop-gate** | Claude can't finish while the project's `gate` fails or its changes add a skipped or focused test. Ends the turn after three attempts, or when Claude writes `NEEDS YOU:`. |
 | **merge-guard** | Blocks `gh pr merge` without green checks, and into `dev` without a recorded review. Asks you before any merge into `main` or direct push to `main` or `dev`. |
 
-A project opts in to `stop-gate` with a `gate` script in `package.json` (lint, type check, unit tests), or an executable `scripts/gate` for other stacks. If the project already has its own Stop hook for this, remove that one. Both hooks need `jq`.
+A project opts in to `stop-gate` with a `gate` script in `package.json` (lint, type check, unit tests), or an executable `scripts/gate` for other stacks. If the project already has its own Stop hook for this, remove that one. Both hooks need `jq`, and `merge-guard` also needs `perl` (part of macOS).
 
 The evidence `merge-guard` reads is stored on GitHub as commit statuses: `nic/review`, and `nic/tests` where CI doesn't run. `scripts/record-status.sh` writes them. The hooks catch the normal commands. They are a guard rail, not a security boundary.
 
