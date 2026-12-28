@@ -70,7 +70,7 @@ If the request says "plan only", stop here.
 
 ## 4. Build the milestones
 
-Work on a branch from the latest development branch, named the way the repo names them. If you use a worktree, move the session into it (`EnterWorktree` in Claude Code): the test hook checks the folder the session is in, not one you only `cd` to. For a parent PR, push the project branch and open the parent as a draft once it has its first child merged.
+Work on a branch from the latest development branch, named the way the repo names them. If you use a worktree, move the session into it (`EnterWorktree` in Claude Code): the test hook checks the folder the session is in, not one you only `cd` to. For a parent PR, push the project branch and open the parent as a draft once it has its first child merged. Check that CI runs on it as a draft; if not, mark it ready.
 
 For each milestone in order, follow the `milestone` skill in unattended mode. The next one starts only when this one is green, with nothing skipped.
 
@@ -80,10 +80,13 @@ For each milestone in order, follow the `milestone` skill in unattended mode. Th
 
 A child PR that touches migrations, auth or payments gets its own review (step 5) before it merges.
 
-The merge guard wants at least one real test check, so a green deploy preview isn't enough. If CI doesn't run on child PRs, record the local full suite on the PR's latest commit:
+The merge guard wants at least one real test check, so a green deploy preview isn't enough. CI often doesn't run on child PRs. That is fine, and don't add a CI trigger for project branches: those results would still count if the PR is later pointed at the development branch. Instead:
+
+- Run every suite that works locally on the child, and record it on the PR's latest commit. Name what didn't run.
+- After each child merges, wait for CI on the parent PR. It targets the development branch, so it runs everything on all the work so far. The next milestone starts only when the parent is green. If the parent is red, fix that first, in its own child PR.
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/record-status.sh" tests success "unit 412, database 96, browser 50, 0 skipped"
+"${CLAUDE_PLUGIN_ROOT}/scripts/record-status.sh" tests success "unit 412, 0 skipped. Database and browser: on the parent"
 ```
 
 PR body, unless the repo has its own template:
@@ -124,7 +127,9 @@ The status belongs to one commit. Any later push needs a new one, after reviewin
 
 ## 6. Work the test plan
 
-Run every step for real and tick it in the PR description with the result. A step you couldn't run stays open with `(not run: <reason>)`. Never tick a box you didn't execute. If a step needs the user, that is a reason to stop, not to merge.
+Run every step for real and tick it in the PR description with the result. A step you couldn't run stays open with `(not run: <reason>)`. Never tick a box you didn't execute. If a step needs the user before the merge, that is a reason to stop, not to merge.
+
+A step that only works after the merge, such as opening the page on staging, doesn't hold up a merge into the development branch. Start it with `After the merge:`, run it once the deploy is done, and put it in the report if it needs the user. First check the same behaviour before the merge in the closest way you can. If you can't check it at all beforehand, stop.
 
 ## 7. Merge
 
