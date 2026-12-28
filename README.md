@@ -56,8 +56,7 @@ Workflow and review tooling that applies to any repo. ~1.7k always-on tokens.
 
 | Skill | What it does |
 |-------|-------------|
-| **worktree-setup** | Creates a git worktree on a conventionally-named branch off the latest origin default branch, in a sibling `reponame.worktrees/` dir. |
-| **issue-to-pr** | Takes a GitHub issue to a reviewed squash merge on `dev`: milestones, tests first, one PR or a parent with child PRs, independent review, merge. |
+| **issue-to-pr** | Takes a GitHub issue to a reviewed squash merge on `dev`, in its own worktree: milestones, tests first, one PR or a parent with child PRs, independent review, merge. |
 | **issue-release-planner** | Turns open GitHub issues into a sequenced implementation and release plan, batched by PR and classified by semver impact. |
 | **milestone** | Builds one milestone from an issue or task list: failing tests, build, full suite, visual check, docs, commit. |
 | **commit-push-pr** | Commits staged changes, pushes, and opens a PR with a structured description. |
@@ -73,6 +72,8 @@ Workflow and review tooling that applies to any repo. ~1.7k always-on tokens.
 A project opts in to `stop-gate` with a `gate` script in `package.json` (lint, type check, unit tests), or an executable `scripts/gate` for other stacks. If the project already has its own Stop hook for this, remove that one. Both hooks need `jq`, and `merge-guard` also needs `perl` (part of macOS).
 
 The evidence `merge-guard` reads is stored on GitHub as commit statuses: `nic/review`, and `nic/tests` where CI doesn't run (`nic/partial` for a child PR whose other suites only run in CI). `scripts/record-status.sh` writes them. The hooks catch the normal commands. They are a guard rail, not a security boundary.
+
+To work on several issues at the same time, open one session per issue. `issue-to-pr` gives each its own folder in `.claude/worktrees/`, the same place Claude Code uses, and removes it after the merge. `scripts/worktree.sh` does both. For a worktree without an issue, ask Claude Code for one: that is built in.
 
 **Agents**
 
@@ -115,7 +116,6 @@ Next.js, Supabase, Vitest, and Playwright specifics. ~1.1k always-on tokens.
 Just ask in natural language — Claude picks the right skill or agent.
 
 ```
-> Spin up a worktree for the webhook work    → worktree-setup
 > Take issue #42                             → issue-to-pr
 > What should I work on first?               → issue-release-planner
 > Do the next milestone                      → milestone

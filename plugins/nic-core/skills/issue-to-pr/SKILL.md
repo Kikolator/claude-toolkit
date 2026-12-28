@@ -32,6 +32,8 @@ gh issue view <number> --json number,title,body,labels,comments,state
 
 Read the comments too: the newest one from the author wins over the body. If the issue already has a `## Milestones` section, this is a resumed run: check what is merged, make sure CI on the open PR into the development branch is green, and continue at the first open milestone.
 
+Then check what is already fixed, because issues go stale. Fetch, and compare every point of the issue with the code on the latest development branch and with `git log --grep "#<number>"`. Plan only what is left and name the rest in the plan, with the PR that fixed it. If nothing is left, say so with the evidence and offer to close the issue. Don't build anything.
+
 No issue yet? Write one first, with the problem and what done looks like, and show it as part of step 3.
 
 ## 2. Split it into milestones
@@ -70,7 +72,15 @@ If the request says "plan only", stop here.
 
 ## 4. Build the milestones
 
-Work on a branch from the latest development branch, named the way the repo names them. If you use a worktree, move the session into it (`EnterWorktree` in Claude Code): the test hook checks the folder the session is in, not one you only `cd` to. For a parent PR, push the project branch and open the parent as a draft once it has its first child merged. If CI doesn't run on drafts, mark the PR into the development branch ready right away.
+Always work in a worktree of your own, never in the main folder: another session may be building there. Name the branch the way the repo names them.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" start <branch>
+```
+
+It starts from the latest development branch, copies the `.env` files and installed dependencies, and prints the folder last. A second run finds the same worktree again. Move the session into it with `EnterWorktree` and that `path`: the test hook checks the folder the session is in, not one you only `cd` to. In other tools, start the session in that folder. Dev servers aren't separated either, so give yours a free port.
+
+For a parent PR, push the project branch and open the parent as a draft once it has its first child merged. If CI doesn't run on drafts, mark the PR into the development branch ready right away.
 
 For each milestone in order, follow the `milestone` skill in unattended mode. The next one starts only when this one is green, with nothing skipped. A suite that only runs in CI gets its result from the PR into the development branch (the PR itself, or the parent). Until that is green the milestone isn't done, so don't tick it.
 
@@ -146,7 +156,13 @@ Check that the development branch does **not** deploy to or migrate a production
 
 The merge guard refuses when a check is red, still running or missing, or when the review isn't recorded. Fix the cause. Never look for another way to merge.
 
-Afterwards confirm that the issue closed (close it with a comment if the development branch isn't the default branch), the staging deploy succeeded, and remove your own merged branches and worktrees.
+Afterwards confirm that the issue closed (close it with a comment if the development branch isn't the default branch), and the staging deploy succeeded. Then clean up: leave the worktree (`ExitWorktree` with `keep`), run this for each branch you made, and delete its remote branch if GitHub didn't.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/worktree.sh" finish <branch>
+```
+
+It refuses when the work isn't merged or saved. Then find out why, and never force it.
 
 ## 8. Report
 
@@ -170,4 +186,4 @@ Everything else is yours to decide. Record the choice in the PR and carry on.
 - Never merge into the release branch, tag a release or deploy to production without the user.
 - Never bypass the hooks, use `--admin`, or force-push a shared branch.
 - Schema changes go through migration files, never straight to a hosted database.
-- Several issues are handled one at a time, each with its own PR.
+- One session handles several issues one at a time, each with its own worktree and PR. To work on issues at the same time, use one session per issue.

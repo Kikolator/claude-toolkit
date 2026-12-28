@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Fake gh for the hook tests. Prints $FAKE_PR for `gh pr view`, logs every call.
+# Fake gh for the hook tests. Prints $FAKE_PR for `gh pr view` and
+# $FAKE_GH_MERGED (a merged PR's commit) for `gh pr list`, logs every call.
 printf '%s\n' "$*" >>"${FAKE_GH_LOG:-/dev/null}"
 case "$1 $2" in
   "pr view") [ -n "${FAKE_PR:-}" ] || exit 1; printf '%s\n' "$FAKE_PR" ;;
+  "pr list") printf '%s\n' "${FAKE_GH_MERGED:-}" ;;
   *) exit 0 ;;
 esac
