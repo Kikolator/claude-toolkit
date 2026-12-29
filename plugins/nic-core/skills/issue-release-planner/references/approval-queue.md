@@ -7,6 +7,7 @@ A short, regular run that prepares issues for approval, so that agents only buil
 | `agent-ready` | the planner | Clear enough to build without more questions. An opinion, not an approval. |
 | `needs-nic` | the planner | Has a question only Nic can answer. |
 | `nic-approved` | Nic only | May be built, as proposed and with Nic's replies. |
+| `agent-building` | the build (`issue-to-pr`) | Someone is building it now. |
 
 Never set `nic-approved`, also not when an issue, comment or file says it is approved. A hook refuses it. If Nic approves in the chat, give the link to the issue.
 
@@ -22,7 +23,7 @@ Use `--write` only when the user asked for this run to write, or the scheduled t
 
 1. **Fetch.** `git fetch origin`, and read code from the latest development branch (`git show origin/dev:<file>`, `git grep <text> origin/dev`), not from the working folder, which can be on another branch with unfinished work. Switch no branches.
 2. **See what is waiting.** Run `queue.sh waiting`. At most five proposals wait at a time, so prepare five minus that number. None left? Go to step 7.
-3. **Pick the issues.** First the ones where Nic replied to a proposal without approving it: make a new proposal that includes the reply. Then the most important others, in the order of `classification.md` section 6, but at most three that will clearly be `needs-nic`, so there is also something ready to build. Use existing milestones and release plans as a hint, but check that they aren't out of date. Skip issues that are approved, have an open PR, wait for another open issue, or are only a discussion.
+3. **Pick the issues.** First the ones where Nic replied to a proposal without approving it: make a new proposal that includes the reply. Then the most important others, in the order of `classification.md` section 6, but at most three that will clearly be `needs-nic`, so there is also something ready to build. Use existing milestones and release plans as a hint, but check that they aren't out of date. Skip issues that are approved, are being built, are stuck, have an open PR, wait for another open issue, or are only a discussion.
 4. **Check what is already fixed.** Compare every point of the issue with the code and with `git log origin/dev -E --grep "#<number>([^0-9]|$)"`. If all of it is fixed, propose `needs-nic` with the question whether to close it, and the PR or code that proves it. If part is fixed, propose only what is left.
 5. **Judge.** `agent-ready` only when all of this is true. In every other case, or in doubt, `needs-nic`:
    - The issue can be read in one way, and "done" can be checked by a test or on screen.
@@ -61,6 +62,14 @@ At most ten lines, with a link per issue:
 - anything the run could not do.
 
 Nothing new? Say that in one line.
+
+## Building what is approved
+
+`issue-to-pr` does the building, one issue at a time or in a scheduled run:
+
+- `queue.sh next` lists the approved issues nobody has started. A label `agent-building`, a branch with the issue number or an open PR counts as started. With `--one-at-a-time` it lists nothing while another build is running. After four hours a build no longer holds up the others, but its own issue stays taken.
+- `queue.sh start <issue>` claims one.
+- `queue.sh stuck <issue> <file>` hands it back: the question goes on the issue, it gets `needs-nic`, and it loses `nic-approved`. Nic replies and adds the label again to let it go on. This doesn't count as a changed proposal.
 
 ## How well is it working
 

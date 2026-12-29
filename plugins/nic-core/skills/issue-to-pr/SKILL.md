@@ -24,7 +24,11 @@ Commands, branches and conventions come from the repo's `AGENTS.md` or `CLAUDE.m
 
 **State lives in GitHub**, not in the conversation: milestones in the issue, progress in its checkboxes, evidence as commit statuses on the PR. Any session or tool can pick the work up from there.
 
-**No issue named?** When the user asks for the next approved issue, or a scheduled run does, take the top one of `"${CLAUDE_PLUGIN_ROOT}/skills/issue-release-planner/scripts/queue.sh" next`. If nothing is approved, say so and stop. `agent-ready` is the planner's opinion, not an approval. Never set `nic-approved` yourself.
+**No issue named?** When the user asks for the next approved issue, or a scheduled run does, take the top one of `"${CLAUDE_PLUGIN_ROOT}/skills/issue-release-planner/scripts/queue.sh" next`. Lines that start with `Already started` are not up for grabs. If nothing is left, say so and stop. `agent-ready` is the planner's opinion, not an approval. Never set `nic-approved` yourself.
+
+**Claim an approved issue** before you do anything else with it: `"${CLAUDE_PLUGIN_ROOT}/skills/issue-release-planner/scripts/queue.sh" start <issue>`. It sets `agent-building`, so no other session takes the same one. If it refuses, someone is already on it: don't build it, unless the user asked you to resume that issue.
+
+**Unattended run.** When a scheduled run starts this skill, nobody is there to answer. The approval is the go-ahead, so don't wait in step 3. Wherever this skill says to ask, stop, or end with `NEEDS YOU:`, first push the branch if it has commits, write the question with its options and your recommendation to a temporary file, and run `"${CLAUDE_PLUGIN_ROOT}/skills/issue-release-planner/scripts/queue.sh" stuck <issue> <file>`. That puts it on the issue and takes the approval off until Nic answers. Build one issue per run.
 
 ## 1. Read the issue
 
@@ -34,7 +38,7 @@ gh issue view <number> --json number,title,body,labels,comments,state
 
 Read the comments too: the newest one from the author wins over the body. If the issue already has a `## Milestones` section, this is a resumed run: check what is merged, make sure CI on the open PR into the development branch is green, and continue at the first open milestone.
 
-On an issue with the label `nic-approved`, the last comment that starts with `<!-- nic-queue` is what was approved, together with Nic's replies to it. Build that, and don't ask again what it already answers. If the code turns out to need something it doesn't cover, that is a new question.
+On an issue with the label `nic-approved`, the last comment that starts with `<!-- nic-queue` is what was approved, together with Nic's replies to it. A later comment that starts with `<!-- nic-build stuck` is where an earlier build stopped, and Nic's reply after it is the answer: go on in the branch that is already there. Build that, and don't ask again what it already answers. If the code turns out to need something it doesn't cover, that is a new question.
 
 Then check what is already fixed, because issues go stale. Fetch, and compare every point of the issue with the code on the latest development branch and with `git log origin/<development branch> -E --grep "#<number>([^0-9]|$)"`. Plan only what is left and name the rest in the plan, with the PR that fixed it. If nothing is left, say so with the evidence and offer to close the issue. Don't build anything.
 
@@ -72,7 +76,7 @@ Run `"${CLAUDE_PLUGIN_ROOT}/scripts/identity.sh"` and show the user, in one mess
 - the milestones and the PR structure,
 - every question you already have.
 
-Wait for the go-ahead. Then add the plan to the end of the issue body, keeping everything already there:
+Wait for the go-ahead. In an unattended run, don't: go on when the accounts are the ones the repo's rules name and you have no open question, and otherwise hand it back as stuck. Then add the plan to the end of the issue body, keeping everything already there:
 
 ```markdown
 ## Milestones
