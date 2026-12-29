@@ -27,6 +27,8 @@ timeline() { gh api "repos/{owner}/{repo}/issues/$1/timeline?per_page=100" --pag
 ROUNDS='
   def ours: (.body // "") | startswith("<!-- nic-queue ");
   def field($k): (.body | capture($k + "=(?<v>[a-z0-9-]+)").v);
+  # Only advice to close the issue, not "Close the gap in ...".
+  def says_close: (.body // "") | test("\\*\\*Recommendation:\\*\\* +close( (it|this|this issue|the issue))?( as |[.,;:]|\\s*(\\n|$))"; "i");
   def yes: ascii_downcase | gsub("[^a-z0-9 ]"; "") | gsub("^ +| +$"; "")
     | test("^(yes|yep|yeah|ok|okay|sure|agreed|approved|fine|good|lgtm|do it|go|go ahead|go for it|sounds good|looks good)( (yes|ok|okay|please|thanks|do it|go|go ahead|go for it|sounds good|looks good))*$") or . == "";
   [.[] | select(.event == "commented" or .event == "closed" or
@@ -44,7 +46,7 @@ ROUNDS='
        outcome: (
          if $label == "unlabeled" or any($replies[]; yes | not) then "changed"
          elif $label == "labeled" or ($replies | length) > 0 then "confirmed"
-         elif any($after[]; .event == "closed") then "changed"
+         elif any($after[]; .event == "closed") then (if $p | says_close then "confirmed" else "changed" end)
          elif $i + 1 < ($at | length) then "replaced"
          else "waiting" end)}]'
 
