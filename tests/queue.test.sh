@@ -63,6 +63,19 @@ check "totals, ready"            1 "$(printf '%s\n' "$R" | grep -c '^agent-ready
 check "totals, needs"            1 "$(printf '%s\n' "$R" | grep -c '^needs-nic: 2 of 2 answered were confirmed as is, 0 waiting$')"
 check "waiting"                  "#6" "$("$QUEUE" waiting | awk '{print $1}')"
 
+# a close is a yes when the proposal said to close
+advice() { said "$1" "<!-- nic-queue verdict=needs-nic priority=3 -->\\n**Question:** Close it?\\n\\n**Recommendation:** $2\\n\\n**Done when:** closed."; }
+closing() { line 1 "$(advice 26T08:00:00 "$1")" "${@:2}"; "$QUEUE" report 7 | awk '/^#1 /{print $3}'; }
+C="$(closed 26T09:00:00)"
+check "close it, closed"         confirmed "$(closing 'Close it. Nothing is left.' "$C")"
+check "close, closed"            confirmed "$(closing 'Close. Reopen if needed.' "$C")"
+check "close as, closed"         confirmed "$(closing 'close this issue as a duplicate of #3.' "$C")"
+check "close only, closed"       confirmed "$(closing 'Close it' "$C")"
+check "close, but not the issue" changed   "$(closing 'Close the gap in the check.' "$C")"
+check "close later in the text"  changed   "$(closing 'Build it. Close it after.' "$C")"
+check "close it, other answer"   changed   "$(closing 'Close it.' "$(said 26T08:30:00 'no, add search')" "$C")"
+check "close it, no answer"      waiting   "$(closing 'Close it.')"
+
 # next: lowest priority number first, then the oldest approval
 line 1 "$(ready 26T08:00:00)" "$(label 26T09:00:00 nic-approved)"
 line 2 "$(needs 26T08:00:00)" "$(label 27T09:00:00 nic-approved)"
