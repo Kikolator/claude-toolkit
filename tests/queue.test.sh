@@ -3,6 +3,7 @@
 QUEUE="$ROOT/plugins/nic-core/skills/issue-release-planner/scripts/queue.sh"
 export FAKE_TIMELINES="$TMP"
 export QUEUE_NOW=2026-12-28T12:00:00Z
+git init -q "$TMP/repo" && cd "$TMP/repo" && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 issue() { export FAKE_GH_ISSUE="{\"number\":5,\"title\":\"T\",\"state\":\"${2:-OPEN}\",\"labels\":[$1]}"; }
 said() { printf '{"event":"commented","created_at":"2026-12-%sZ","user":{"type":"%s"},"body":"%s"}' "$1" "${3:-User}" "$2"; }
 label() { printf '{"event":"%s","created_at":"2026-12-%sZ","label":{"name":"%s"}}' "${3:-labeled}" "$1" "$2"; }
@@ -69,6 +70,53 @@ line 3 "$(ready 26T08:00:00)" "$(label 26T07:00:00 nic-approved)"
 line 4 "$(label 26T06:00:00 nic-approved)"
 FAKE_GH_ISSUES='[1,2,3,4]'; FAKE_GH_ISSUES="$(printf '%s' "$FAKE_GH_ISSUES" | jq 'map({number:.,title:"T\(.)",state:"OPEN",labels:[{name:"nic-approved"}]})')"
 check "order"                    "#2 #3 #1 #4" "$("$QUEUE" next | awk '{print $1}' | paste -sd' ' -)"
+
+# next leaves out what is already being built
+ids() { "$QUEUE" next "$@" | grep '^#' | awk '{print $1}' | paste -sd' ' -; }
+git branch fix/1-login; git branch pr-2-merge; git branch fix/33-other
+check "a branch has started"     "#2 #3 #4" "$(ids)"
+check "and is named"             1 "$("$QUEUE" next | grep -c '^Already started: #1 T1$')"
+export FAKE_GH_OPEN='[{"headRefName":"claude/x","body":"Closes #2, see #3"},{"headRefName":"fix/4-paging","body":null}]'
+check "an open PR has started"   "#3" "$(ids)"
+unset FAKE_GH_OPEN; git branch -D -q fix/1-login
+stuck() { said "$1" '<!-- nic-build stuck -->\nwhich one?'; }
+line 1 "$(ready 26T08:00:00)" "$(label 26T09:00:00 nic-approved)" "$(label 28T09:00:00 agent-building)"
+check "the label has started"    "#2 #3 #4" "$(ids)"
+check "one at a time, busy"      "Busy: #1 is being built." "$("$QUEUE" next --one-at-a-time)"
+line 1 "$(ready 26T08:00:00)" "$(label 26T09:00:00 nic-approved)" "$(label 28T07:00:00 agent-building)"
+check "an old build blocks none" "#2 #3 #4" "$(ids --one-at-a-time)"
+line 1 "$(ready 26T08:00:00)" "$(label 26T09:00:00 nic-approved)" "$(label 27T07:00:00 agent-building)" "$(stuck 27T08:00:00)" \
+  "$(label 27T08:00:01 agent-building unlabeled)" "$(label 27T08:00:01 nic-approved unlabeled)" "$(said 27T09:00:00 'the second')" "$(label 27T09:01:00 nic-approved)"
+git branch fix/1-login
+check "answered, so it goes on"  "#2 #3 #1 #4" "$(ids)"
+check "stuck is not a change"    "#1 agent-ready confirmed T1" "$("$QUEUE" report 7 | grep '^#1 ')"
+check "bad option"               refused "$("$QUEUE" next --all >/dev/null 2>&1 || echo refused)"
+
+# start and stuck
+run() { : >"$FAKE_GH_LOG"; "$QUEUE" "$@" >"$TMP/out" 2>&1 && echo ok || echo refused; }
+printf 'Which one?\n' >"$TMP/stuck.md"
+issue ''; line 5
+check "start, not approved"      refused "$(run start 5)"
+issue '{"name":"nic-approved"}' CLOSED
+check "start, closed"            refused "$(run start 5)"
+issue '{"name":"nic-approved"}'; line 5 "$(label 26T09:00:00 nic-approved)"
+check "start"                    ok "$(run start 5)"
+check "start sets the label"     1 "$(grep -c 'issue edit 5 --add-label agent-building --remove-label needs-nic' "$FAKE_GH_LOG")"
+check "stuck, never started"     refused "$(run stuck 5 "$TMP/stuck.md")"
+git branch fix/5-x
+check "start, has a branch"      refused "$(run start 5)"
+git branch -D -q fix/5-x
+issue '{"name":"nic-approved"},{"name":"agent-building"}'; line 5 "$(label 26T09:00:00 nic-approved)" "$(label 26T10:00:00 agent-building)"
+check "start twice"              refused "$(run start 5)"
+check "stuck without a text"     refused "$(run stuck 5 "$TMP/none.md")"
+check "stuck"                    ok "$(run stuck 5 "$TMP/stuck.md")"
+check "stuck hands it back"      1 "$(grep -c 'issue edit 5 --add-label needs-nic --remove-label agent-building,nic-approved' "$FAKE_GH_LOG")"
+issue '{"name":"needs-nic"}'
+line 5 "$(ready 26T08:00:00)" "$(label 26T09:00:00 nic-approved)" "$(stuck 26T11:00:00)" "$(label 26T11:00:01 nic-approved unlabeled)"
+check "no proposal while stuck"  refused "$(propose 5 agent-ready 1 "$TMP/ready.md" --write)"
+FAKE_GH_ISSUES='[{"number":5,"title":"T5"}]'
+check "waiting shows stuck"      "#5 stuck T5" "$("$QUEUE" waiting)"
+
 FAKE_GH_ISSUES='[]'
 check "nothing approved"         "Nothing is approved." "$("$QUEUE" next)"
 check "nothing to report"        1 "$("$QUEUE" report | grep -c 'No proposals')"
